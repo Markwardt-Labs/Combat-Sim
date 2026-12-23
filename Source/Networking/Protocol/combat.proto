@@ -1,0 +1,171 @@
+// Every UDP datagram is one ClientPacket or one ServerPacket.
+//
+// There is no separate reliable channel. State is sent as differences against the last snapshot the client acknowledged, and
+// anything that must arrive (events, the roster, client commands) is repeated until its acknowledgement comes back.
+syntax = "proto3";
+
+package combatsim;
+
+option csharp_namespace = "Markwardt.CombatSim.Protocol";
+
+message ClientPacket {
+  // Given by JoinAccepted; zero before that.
+  fixed32 session = 1;
+
+  oneof body {
+    InputBatch input = 2;
+    JoinRequest join = 3;
+    Leave leave = 4;
+    Discover discover = 5;
+  }
+}
+
+message ServerPacket {
+  fixed32 session = 1;
+
+  oneof body {
+    Snapshot snapshot = 2;
+    Fragment fragment = 3;
+    Challenge challenge = 4;
+    JoinAccepted accepted = 5;
+    JoinRefused refused = 6;
+    Closed closed = 7;
+    ServerInfo info = 8;
+  }
+}
+
+message JoinRequest {
+  uint32 version = 1;
+  // The token of the Challenge, proving that the sender can receive at its address.
+  fixed64 token = 2;
+  string name = 3;
+  LoadoutMessage loadout = 4;
+}
+
+message Challenge {
+  fixed64 token = 1;
+}
+
+message JoinAccepted {
+  uint32 fighter = 1;
+  fixed32 seed = 2;
+}
+
+enum RefusalReason {
+  REFUSAL_REASON_UNSPECIFIED = 0;
+  REFUSAL_REASON_VERSION = 1;
+  REFUSAL_REASON_FULL = 2;
+}
+
+message JoinRefused {
+  RefusalReason reason = 1;
+}
+
+message Leave {}
+
+message Closed {}
+
+message Discover {
+  // Makes the question at least as long as the answer, so that a server cannot be used to amplify traffic.
+  bytes padding = 1;
+}
+
+message ServerInfo {
+  uint32 version = 1;
+  string name = 2;
+  uint32 players = 3;
+  uint32 capacity = 4;
+}
+
+message LoadoutMessage {
+  uint32 class = 1;
+  uint32 primary = 2;
+  uint32 secondary = 3;
+}
+
+// The inputs of consecutive ticks, repeated until a snapshot shows that the host has simulated them. Each column holds the
+// first value and then the change from tick to tick, which makes held buttons and a steady aim one byte each.
+message InputBatch {
+  uint32 snapshot_ack = 1;
+  uint32 event_ack = 2;
+  uint32 roster_ack = 3;
+  uint32 first_tick = 4;
+  repeated sint32 buttons = 5;
+  repeated sint32 move_x = 6;
+  repeated sint32 move_y = 7;
+  repeated sint32 yaw = 8;
+  repeated sint32 pitch = 9;
+  // How many ticks in the past the client shows other fighters.
+  uint32 view_delay = 10;
+  // The client's clock in milliseconds, echoed in the next snapshot to measure the round trip.
+  uint32 clock = 11;
+  uint32 ping = 12;
+  repeated ClientCommand commands = 13;
+}
+
+message ClientCommand {
+  uint32 id = 1;
+
+  oneof body {
+    string chat = 2;
+    LoadoutMessage loadout = 3;
+  }
+}
+
+message Snapshot {
+  uint32 tick = 1;
+  // How many ticks before this one the snapshot is that differences are measured against, or zero for a full one.
+  uint32 baseline_age = 2;
+  repeated EntityDelta entities = 3;
+  repeated uint32 removed = 4;
+  repeated EventMessage events = 5;
+  // How many ticks early the newest input arrived, which the client steers its clock by.
+  sint32 input_lead = 6;
+  uint32 command_ack = 7;
+  uint32 clock_echo = 8;
+  uint32 clock_age = 9;
+  Roster roster = 10;
+}
+
+message EntityDelta {
+  uint32 id = 1;
+  uint32 type = 2;
+  // One bit for each field that differs from the baseline.
+  uint64 changed = 3;
+  // The difference of each such field, in order.
+  repeated sint32 values = 4;
+}
+
+message EventMessage {
+  uint32 id = 1;
+  // How many ticks before the snapshot it happened.
+  uint32 age = 2;
+  uint32 kind = 3;
+  uint32 source = 4;
+  uint32 target = 5;
+  sint32 value = 6;
+  // In 32nds of a meter.
+  sint32 x = 7;
+  sint32 y = 8;
+  sint32 z = 9;
+  string text = 10;
+}
+
+message Roster {
+  uint32 version = 1;
+  repeated RosterEntry entries = 2;
+}
+
+message RosterEntry {
+  uint32 id = 1;
+  string name = 2;
+  bool bot = 3;
+}
+
+// A part of a ServerPacket too long for one datagram.
+message Fragment {
+  uint32 group = 1;
+  uint32 index = 2;
+  uint32 count = 3;
+  bytes data = 4;
+}
