@@ -34,7 +34,7 @@ internal sealed class ServerPeer(IPEndPoint address, uint session, Fighter fight
     /// <summary>The newest command carried out.</summary>
     public uint CommandAck { get; set; }
 
-    /// <summary>The newest tick there was ever input for.</summary>
+    /// <summary>The newest tick there was ever input for, whether it came in time or not, which tells how the player's clock stands.</summary>
     public int NewestInput { get; private set; }
 
     /// <summary>The player's clock in the newest packet.</summary>
@@ -59,10 +59,16 @@ internal sealed class ServerPeer(IPEndPoint address, uint session, Fighter fight
         {
             int tick = firstTick + index;
 
-            if (tick > currentTick && tick <= currentTick + SimTime.TicksPerSecond)
+            if (tick > currentTick + SimTime.TicksPerSecond)
+            {
+                continue;
+            }
+
+            NewestInput = Math.Max(NewestInput, tick);
+
+            if (tick > currentTick)
             {
                 inputs[tick] = batch[index];
-                NewestInput = Math.Max(NewestInput, tick);
             }
         }
     }

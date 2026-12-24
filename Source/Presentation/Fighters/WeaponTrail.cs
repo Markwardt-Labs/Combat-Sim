@@ -1,86 +1,111 @@
 namespace Markwardt.CombatSim;
 
-/// <summary>The bright ribbon a weapon leaves behind in a strike.</summary>
+/// <summary>The ribbon of light a weapon leaves in the air while it strikes. It is rebuilt with every picture from where the edge was in the last moments, and its shader gives it the keen line of the tip and a body that fades and tears.</summary>
 internal sealed partial class WeaponTrail : MeshInstance3D
 {
-    private readonly ImmediateMesh ribbon = new();
-    private readonly List<(Vector3 Edge, Vector3 Tip, float Age)> samples = [];
-    private readonly float life = 0.13f;
-    private readonly int steps = 4;
-    private readonly Color color;
-
-    /// <summary>Makes a trail.</summary>
-    /// <param name="color">Its color.</param>
-    public WeaponTrail(Color color)
+    /// <summary>Makes a trail with nothing in it.</summary>
+    /// <param name="kit">What the effects are built from.</param>
+    public WeaponTrail(EffectKit kit)
     {
-        this.color = color;
+        this.kit = kit;
         Mesh = ribbon;
         TopLevel = true;
         CastShadow = ShadowCastingSetting.Off;
-        MaterialOverride = new StandardMaterial3D
-        {
-            ShadingMode = BaseMaterial3D.ShadingModeEnum.Unshaded,
-            Transparency = BaseMaterial3D.TransparencyEnum.Alpha,
-            BlendMode = BaseMaterial3D.BlendModeEnum.Add,
-            CullMode = BaseMaterial3D.CullModeEnum.Disabled,
-            VertexColorUseAsAlbedo = true,
-            AlbedoColor = Colors.White
-        };
+        MaterialOverride = kit.Look("Trail");
+        kit.Shape(this, new Vector4(GD.Randf() * 10, 0.05f, 0.26f, 0));
     }
+
+    private readonly EffectKit kit;
+    private readonly ImmediateMesh ribbon = new();
+    private readonly (Vector3 Edge, Vector3 Tip, float Age)[] samples = new (Vector3 Edge, Vector3 Tip, float Age)[32];
+    private readonly float life = 0.18f;
+    private readonly float turn = 0.11f;
+    private readonly int most = 14;
+    private int first;
+    private int count;
+    private bool isDrawn;
+    private Vector4 tone;
 
     /// <summary>Lets the trail age, and grow while a strike goes on.</summary>
     /// <param name="isGrowing">Whether to add to it.</param>
     /// <param name="edge">The start of the weapon's edge.</param>
     /// <param name="tip">The end of the weapon.</param>
     /// <param name="delta">The seconds since the last call.</param>
-    public void Advance(bool isGrowing, Vector3 edge, Vector3 tip, float delta)
+    /// <param name="tint">The light it is drawn in.</param>
+    public void Advance(bool isGrowing, Vector3 edge, Vector3 tip, float delta, Vector4 tint)
     {
-        for (int index = 0; index < samples.Count; index++)
+        for (int index = 0; index < count; index++)
         {
-            samples[index] = samples[index] with { Age = samples[index].Age + delta };
+            samples[(first + index) % samples.Length].Age += delta;
         }
 
-        samples.RemoveAll(sample => sample.Age > life);
+        while (count > 0 && samples[first].Age > life)
+        {
+            first = (first + 1) % samples.Length;
+            count--;
+        }
 
         if (isGrowing)
         {
-            samples.Add((edge, tip, 0));
+            if (count == samples.Length)
+            {
+                first = (first + 1) % samples.Length;
+                count--;
+            }
+
+            samples[(first + count) % samples.Length] = (edge, tip, 0);
+            count++;
+
+            if (tint != tone)
+            {
+                tone = tint;
+                kit.Paint(this, tint);
+            }
+        }
+
+        if (count < 2)
+        {
+            if (isDrawn)
+            {
+                ribbon.ClearSurfaces();
+                isDrawn = false;
+            }
+
+            return;
         }
 
         ribbon.ClearSurfaces();
         GlobalTransform = Transform3D.Identity;
-
-        if (samples.Count < 2)
-        {
-            return;
-        }
-
         ribbon.SurfaceBegin(Mesh.PrimitiveType.TriangleStrip);
 
-        // The curve between the samples is guessed from their neighbors, since a fast swing covers much ground in a frame.
-        for (int index = 0; index < samples.Count - 1; index++)
+        // A fast swing covers a wide angle in one picture. Between two samples the weapon is therefore turned, not slid, and in as many steps as the angle needs: the tip then draws an arc where sliding would leave the flat side of a polygon.
+        for (int index = 0; index < count - 1; index++)
         {
-            (Vector3 Edge, Vector3 Tip, float Age) before = samples[Math.Max(0, index - 1)];
-            (Vector3 Edge, Vector3 Tip, float Age) from = samples[index];
-            (Vector3 Edge, Vector3 Tip, float Age) to = samples[index + 1];
-            (Vector3 Edge, Vector3 Tip, float Age) after = samples[Math.Min(samples.Count - 1, index + 2)];
+            (Vector3 Edge, Vector3 Tip, float Age) before = At(Math.Max(0, index - 1));
+            (Vector3 Edge, Vector3 Tip, float Age) from = At(index);
+            (Vector3 Edge, Vector3 Tip, float Age) to = At(index + 1);
+            (Vector3 Edge, Vector3 Tip, float Age) after = At(Math.Min(count - 1, index + 2));
+            Vector3 fromBlade = from.Tip - from.Edge;
+            Vector3 toBlade = to.Tip - to.Edge;
+            bool canTurn = fromBlade.LengthSquared() > 0.0001f && toBlade.LengthSquared() > 0.0001f;
+            int steps = canTurn ? Math.Clamp((int)MathF.Ceiling(fromBlade.AngleTo(toBlade) / turn), 1, most) : 1;
 
-            for (int step = 0; step <= steps; step++)
+            for (int step = index == 0 ? 0 : 1; step <= steps; step++)
             {
                 float share = step / (float)steps;
-                Add(from.Edge.CubicInterpolate(to.Edge, before.Edge, after.Edge, share), from.Tip.CubicInterpolate(to.Tip, before.Tip, after.Tip, share), Mathf.Lerp(from.Age, to.Age, share));
+                float old = Math.Clamp(Mathf.Lerp(from.Age, to.Age, share) / life, 0, 1);
+                Vector3 root = from.Edge.CubicInterpolate(to.Edge, before.Edge, after.Edge, share);
+                ribbon.SurfaceSetUV(new Vector2(old, 0));
+                ribbon.SurfaceAddVertex(root);
+                ribbon.SurfaceSetUV(new Vector2(old, 1));
+                ribbon.SurfaceAddVertex(root + (canTurn ? fromBlade.Slerp(toBlade, share) : fromBlade.Lerp(toBlade, share)));
             }
         }
 
         ribbon.SurfaceEnd();
+        isDrawn = true;
     }
 
-    private void Add(Vector3 edge, Vector3 tip, float age)
-    {
-        float strength = 1 - (age / life);
-        ribbon.SurfaceSetColor(color with { A = 0.08f * strength });
-        ribbon.SurfaceAddVertex(edge);
-        ribbon.SurfaceSetColor(color with { A = 0.6f * strength });
-        ribbon.SurfaceAddVertex(tip);
-    }
+    private (Vector3 Edge, Vector3 Tip, float Age) At(int index)
+        => samples[(first + index) % samples.Length];
 }

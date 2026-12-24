@@ -4,7 +4,7 @@ namespace Markwardt.CombatSim;
 internal static class NetConfig
 {
     /// <summary>The protocol version. Raise it with every change to the messages, the state layout, the content or the rules of movement.</summary>
-    public static readonly uint Version = 1;
+    public static readonly uint Version = 2;
 
     /// <summary>The port offered by default.</summary>
     public static readonly int DefaultPort = 27960;
@@ -12,8 +12,8 @@ internal static class NetConfig
     /// <summary>Ticks between snapshots.</summary>
     public static readonly int SnapshotInterval = 2;
 
-    /// <summary>Ticks between input packets.</summary>
-    public static readonly int InputInterval = 2;
+    /// <summary>Ticks between input packets. Every tick goes out at once: an input held back would be missing if the next frame hangs.</summary>
+    public static readonly int InputInterval = 1;
 
     /// <summary>The most inputs in one packet.</summary>
     public static readonly int MaxInputs = 16;
@@ -22,7 +22,7 @@ internal static class NetConfig
     public static readonly int MaxDatagram = 1200;
 
     /// <summary>Seconds of silence after which the other end counts as gone.</summary>
-    public static readonly int TimeoutSeconds = 6;
+    public static readonly int TimeoutSeconds = 12;
 
     /// <summary>The longest player name.</summary>
     public static readonly int MaxName = 18;

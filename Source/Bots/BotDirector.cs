@@ -12,6 +12,10 @@ internal sealed class BotDirector(World world, int count)
         "Aldric", "Hanzo", "Brunhild", "Mei Lin", "Godfrey", "Kaede", "Ragnar", "Xiao Long",
         "Rowena", "Musashi", "Isolde", "Jin", "Osric", "Tomoe", "Sigurd", "Yue"
     ];
+    private NavGrid? nav;
+
+    /// <summary>How often the bots had to free themselves from scenery they were stuck at.</summary>
+    public int Detours => brains.Values.Sum(brain => brain.Detours);
 
     /// <summary>Adds or removes bots so that the fight stays within its limit, and gives every bot its input.</summary>
     public void Step()
@@ -46,6 +50,6 @@ internal sealed class BotDirector(World world, int count)
         string name = names.FirstOrDefault(name => world.Fighters.All(fighter => fighter.Name != name)) ?? "Wanderer";
         Fighter fighter = world.Add(name, new Loadout(kind.Kind, kind.Weapons[0], kind.Weapons[1]), true);
         BotSkill skill = new(8 + random.Next(8), 0.3f + (random.NextSingle() * 0.35f), 0.5f + (random.NextSingle() * 0.3f));
-        brains.Add(fighter.Id, new BotBrain(world, fighter, skill, random));
+        brains.Add(fighter.Id, new BotBrain(world, fighter, skill, nav ??= new NavGrid(world.Arena), random));
     }
 }

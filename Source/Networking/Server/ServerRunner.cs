@@ -3,11 +3,6 @@ namespace Markwardt.CombatSim;
 /// <summary>Runs a server at a steady pace on a thread of its own, so that a slow frame of the host's picture never slows the game for others.</summary>
 internal sealed class ServerRunner : IDisposable
 {
-    private readonly GameServer server;
-    private readonly ITransport transport;
-    private readonly System.Threading.Thread thread;
-    private volatile bool stopping;
-
     /// <summary>Starts a server.</summary>
     /// <param name="server">The server, which nothing else may touch from now on.</param>
     /// <param name="transport">The socket it uses, which is closed along with it.</param>
@@ -18,6 +13,11 @@ internal sealed class ServerRunner : IDisposable
         thread = new System.Threading.Thread(Run) { Name = "Game server", IsBackground = true, Priority = ThreadPriority.AboveNormal };
         thread.Start();
     }
+
+    private readonly GameServer server;
+    private readonly ITransport transport;
+    private readonly System.Threading.Thread thread;
+    private volatile bool stopping;
 
     /// <summary>The port players reach the game on.</summary>
     public int Port => transport.Port;

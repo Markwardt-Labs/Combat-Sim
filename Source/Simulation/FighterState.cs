@@ -6,18 +6,28 @@ namespace Markwardt.CombatSim;
 /// </summary>
 internal sealed class FighterState
 {
-    /// <summary>The number of integers a fighter takes.</summary>
-    public static readonly int FieldCount;
-
-    /// <summary>The number of leading integers everyone is told; the rest only reach the owner.</summary>
-    public static readonly int PublicFieldCount;
-
     static FighterState()
     {
         FieldStream stream = new(new int[64], false);
         new FighterState().Pass(stream);
         FieldCount = stream.Count;
         PublicFieldCount = stream.PublicCount ?? stream.Count;
+    }
+
+    /// <summary>The number of integers a fighter takes.</summary>
+    public static readonly int FieldCount;
+
+    /// <summary>The number of leading integers everyone is told; the rest only reach the owner.</summary>
+    public static readonly int PublicFieldCount;
+
+    /// <summary>Reads a fighter from its integers.</summary>
+    /// <param name="values">The integers.</param>
+    /// <returns>The fighter.</returns>
+    public static FighterState Read(int[] values)
+    {
+        FighterState state = new();
+        state.Pass(new FieldStream(values, true));
+        return state;
     }
 
     /// <summary>The position of the feet.</summary>
@@ -178,16 +188,6 @@ internal sealed class FighterState
 
     /// <summary>Whether the fighter is unable to act because of an enemy.</summary>
     public bool IsReeling => Action is FighterAction.Stagger or FighterAction.Parried or FighterAction.GuardBroken or FighterAction.Launched or FighterAction.Knockdown or FighterAction.Grabbed;
-
-    /// <summary>Reads a fighter from its integers.</summary>
-    /// <param name="values">The integers.</param>
-    /// <returns>The fighter.</returns>
-    public static FighterState Read(int[] values)
-    {
-        FighterState state = new();
-        state.Pass(new FieldStream(values, true));
-        return state;
-    }
 
     /// <summary>Writes the fighter as integers.</summary>
     /// <returns>The integers.</returns>

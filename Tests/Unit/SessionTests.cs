@@ -35,6 +35,76 @@ internal sealed class SessionTests(Node testScene) : TestClass(testScene)
         (client.Prediction.Tick - game.Server.World.Tick).ShouldBeLessThan(12);
     }
 
+    /// <summary>A frame that takes far too long costs no correction and does not upset the clock: the ticks it left behind repeat the input the host played them with.</summary>
+    [Test]
+    public void ALongFrameIsRiddenOut()
+    {
+        TestGame game = new();
+        game.Network.Delay = 0.02;
+        GameClient client = game.Join("Ada", Wander);
+        game.Run(180);
+        int corrections = client.Prediction.ShouldNotBeNull().Corrections;
+
+        foreach (int ticks in (int[])[3, 6, 14, 9, 30])
+        {
+            game.Stall(client, ticks);
+            game.Run(120);
+        }
+
+        client.Prediction.Corrections.ShouldBe(corrections);
+        client.Prediction.Tick.ShouldBeGreaterThan(game.Server.World.Tick);
+        (client.Prediction.Tick - game.Server.World.Tick).ShouldBeLessThan(12);
+    }
+
+    /// <summary>A clock that lost time, or that ran on while the host hung, is set right within a second instead of sending every input late or far too early.</summary>
+    [Test]
+    public void AClockFarOffIsSetRight()
+    {
+        TestGame game = new();
+        game.Network.Delay = 0.02;
+        GameClient client = game.Join("Ada", Wander);
+        game.Run(180);
+        int usual = client.Prediction.ShouldNotBeNull().Tick - game.Server.World.Tick;
+        game.Skip(client, 50);
+        game.Run(1);
+        (client.Prediction.Tick - game.Server.World.Tick).ShouldBeLessThan(1);
+        game.Run(60);
+        (client.Prediction.Tick - game.Server.World.Tick).ShouldBeInRange(usual - 3, usual + 3);
+        game.Hang(50);
+        (client.Prediction.Tick - game.Server.World.Tick).ShouldBeGreaterThan(usual + 30);
+        game.Run(75);
+        (client.Prediction.Tick - game.Server.World.Tick).ShouldBeInRange(usual - 3, usual + 3);
+    }
+
+    /// <summary>Someone who is run into all the while is seldom put right: the client reckons with where the other is by now, not with where the host last saw them.</summary>
+    [Test]
+    public void AShoveCostsLittle()
+    {
+        TestGame game = new();
+        game.Network.Delay = 0.03;
+        GameClient? chaser = null;
+        GameClient prey = game.Join("Ada", tick => FighterInput.From(InputButtons.None, Heading.Forward(tick * 0.01f) * 0.6f, tick * 0.01f, 0));
+        chaser = game.Join("Bo", _ => Chase(game.Server.World, chaser, prey));
+        game.Run(120);
+        game.Server.World.Find(prey.FighterId)!.State.Position = new Vector3(0, 0, 4);
+        game.Server.World.Find(chaser.FighterId)!.State.Position = new Vector3(7, 0, 4);
+        game.Run(120);
+        int before = prey.Prediction.ShouldNotBeNull().Corrections;
+        int chaserBefore = chaser.Prediction.ShouldNotBeNull().Corrections;
+        int touching = 0;
+
+        for (int tick = 0; tick < 1200; tick++)
+        {
+            game.Run(1);
+            float distance = game.Server.World.Find(prey.FighterId)!.State.Position.DistanceTo(game.Server.World.Find(chaser.FighterId)!.State.Position);
+            touching += distance < (Arena.BodyRadius * 2) + 0.05f ? 1 : 0;
+        }
+
+        touching.ShouldBeGreaterThan(900);
+        (prey.Prediction.Corrections - before).ShouldBeLessThan(15);
+        (chaser.Prediction.Corrections - chaserBefore).ShouldBeLessThan(15);
+    }
+
     /// <summary>Loss, jitter and doubled packets are ridden out: both ends still agree, and every event arrives exactly once.</summary>
     [Test]
     public void ABadConnectionIsRiddenOut()
@@ -111,7 +181,7 @@ internal sealed class SessionTests(Node testScene) : TestClass(testScene)
         game.Run(10);
         game.Server.Peers.Count.ShouldBe(2);
         game.Network.Loss = 1;
-        game.Run(400);
+        game.Run(SimTime.Ticks(NetConfig.TimeoutSeconds) + 40);
         game.Server.Peers.ShouldBeEmpty();
         staying.Status.ShouldBe(ClientStatus.Closed);
         vanishing.CloseReason.ShouldContain("lost");
@@ -179,6 +249,17 @@ internal sealed class SessionTests(Node testScene) : TestClass(testScene)
         game.Run(3);
         old.TryReceive(out Datagram answer).ShouldBeTrue();
         ServerPacket.Parser.ParseFrom(answer.Data.Span).Refused.Reason.ShouldBe(RefusalReason.Version);
+    }
+
+    private FighterInput Chase(World world, GameClient? self, GameClient prey)
+    {
+        if (self is null || world.Find(self.FighterId) is not { } own || world.Find(prey.FighterId) is not { } other)
+        {
+            return default;
+        }
+
+        Vector3 offset = other.State.Position - own.State.Position;
+        return FighterInput.From(InputButtons.None, Heading.Flat(offset).Normalized(), Heading.Of(offset), 0);
     }
 
     private FighterInput Wander(int tick)

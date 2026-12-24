@@ -22,6 +22,12 @@ Damage falls by 9 percent with each hit of a combo, down to 35 percent, and each
 
 A grab ties two fighters together through `Partner`, and the held one is placed by the holder until a throw or the time limit ends it. Up to three light strikes fit in between. In the first 16 ticks the victim can break free. Being hit from outside also ends it.
 
+## Arriving
+
+A fighter comes back four seconds after its death, at one of the places farthest from everyone. Nothing touches it for 2.5 seconds from its first input on, and for 12 seconds at most while it gives none, since its player may still be looking at a loading screen. Starting a move ends the protection at once.
+
 ## Bots
 
 `BotDirector` fills the game up to the wanted number and takes a bot out when a player needs the place. `BotBrain` produces a `FighterInput` like a player's, sees others with a delay, and has no other access to the fight, so bots follow every rule that players do.
+
+What a bot knows of the map is a `NavGrid`: cells of 0.75 meters in which a body can stand, found once by walking the map from the places where fighters enter with `Arena.Floor` and `Arena.Collide` themselves, so that steps, platforms and drops come out as the game has them. While the straight line to the enemy cannot be walked, the bot plans the shortest way through the cells (A*, again every 0.4 seconds), heads for the farthest cell of it that it can walk to straight on, and neither strikes nor shoots. Should it still get nowhere for half a second of trying, it turns aside for a moment.

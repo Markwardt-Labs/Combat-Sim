@@ -3,13 +3,14 @@ namespace Markwardt.CombatSim;
 /// <summary>Keeps a view for every fighter and plays the sounds of what they do.</summary>
 /// <param name="kit">The shapes.</param>
 /// <param name="content">The game content.</param>
+/// <param name="art">What the bodies are built from.</param>
 /// <param name="effects">The effects.</param>
 /// <param name="sounds">The sounds.</param>
-internal sealed partial class FighterLayer(ModelKit kit, IGameContent content, EffectLayer effects, SoundLayer sounds) : Node3D
+internal sealed partial class FighterLayer(ModelKit kit, IGameContent content, FighterArt art, EffectLayer effects, SoundLayer sounds) : Node3D
 {
-    private readonly PoseBook book = new();
     private readonly Dictionary<int, FighterView> views = [];
     private readonly Dictionary<int, (FighterAction Action, int Tick, int Beat)> last = [];
+    private readonly FighterEffects marks = new(content, effects);
 
     /// <summary>Shows a moment.</summary>
     /// <param name="fighters">All fighters.</param>
@@ -21,19 +22,21 @@ internal sealed partial class FighterLayer(ModelKit kit, IGameContent content, E
             views[gone].QueueFree();
             views.Remove(gone);
             last.Remove(gone);
+            marks.Forget(gone);
         }
 
         foreach (ShownFighter fighter in fighters)
         {
             if (!views.TryGetValue(fighter.Id, out FighterView? view))
             {
-                view = new FighterView(kit, content, book);
+                view = new FighterView(kit, content, art);
                 views.Add(fighter.Id, view);
                 AddChild(view);
             }
 
             view.Show(fighter, delta);
             Sound(fighter);
+            marks.Watch(fighter);
         }
     }
 
@@ -76,11 +79,6 @@ internal sealed partial class FighterLayer(ModelKit kit, IGameContent content, E
         if (state.Action is FighterAction.Dodge or FighterAction.WallRun)
         {
             sounds.Play(SoundKind.Dodge, fighter.Position);
-            effects.Sparks(fighter.Position + new Vector3(0, 0.15f, 0), new Color(0.75f, 0.7f, 0.6f), 8, 2.5f, 0.06f);
-        }
-        else if (state.Action == FighterAction.Knockdown)
-        {
-            effects.Shock(fighter.Position, new Color(0.6f, 0.55f, 0.45f), 1.2f);
         }
     }
 }

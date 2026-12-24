@@ -6,6 +6,16 @@ internal sealed class ZoneState
     /// <summary>The number of integers a zone takes.</summary>
     public static readonly int FieldCount = 7;
 
+    /// <summary>Reads a zone from its integers.</summary>
+    /// <param name="values">The integers.</param>
+    /// <returns>The zone.</returns>
+    public static ZoneState Read(int[] values)
+    {
+        ZoneState state = new();
+        state.Pass(new FieldStream(values, true));
+        return state;
+    }
+
     /// <summary>What it is.</summary>
     public ZoneKind Kind { get; set; }
 
@@ -20,16 +30,6 @@ internal sealed class ZoneState
 
     /// <summary>The direction it travels in.</summary>
     public float Yaw { get; set; }
-
-    /// <summary>Reads a zone from its integers.</summary>
-    /// <param name="values">The integers.</param>
-    /// <returns>The zone.</returns>
-    public static ZoneState Read(int[] values)
-    {
-        ZoneState state = new();
-        state.Pass(new FieldStream(values, true));
-        return state;
-    }
 
     /// <summary>Writes the zone as integers, and rounds it to them.</summary>
     /// <returns>The integers.</returns>

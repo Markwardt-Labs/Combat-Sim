@@ -46,5 +46,47 @@ internal enum PropKind
     CherryTree,
 
     /// <summary>A plastered eastern wall.</summary>
-    GardenWall
+    GardenWall,
+
+    /// <summary>A tall cedar with a bare trunk.</summary>
+    Cedar,
+
+    /// <summary>An upright cask.</summary>
+    Barrel,
+
+    /// <summary>An iron basket of burning coals on three legs.</summary>
+    Brazier,
+
+    /// <summary>A village well under its little roof.</summary>
+    Well,
+
+    /// <summary>A hand cart that has lost a wheel.</summary>
+    Cart,
+
+    /// <summary>A length of woven fence.</summary>
+    Fence,
+
+    /// <summary>A rack of spears.</summary>
+    WeaponRack,
+
+    /// <summary>A heap of sacks.</summary>
+    Sacks,
+
+    /// <summary>The slatted box before a shrine that offerings are thrown into.</summary>
+    OfferingBox,
+
+    /// <summary>A stone basin for washing the hands before a shrine.</summary>
+    WaterBasin,
+
+    /// <summary>A small wayside shrine on a stone foot.</summary>
+    Hokora,
+
+    /// <summary>A small stone statue by the wayside.</summary>
+    Jizo,
+
+    /// <summary>A bronze bowl on legs in which incense burns.</summary>
+    IncenseBurner,
+
+    /// <summary>A length of bamboo fence.</summary>
+    BambooFence
 }

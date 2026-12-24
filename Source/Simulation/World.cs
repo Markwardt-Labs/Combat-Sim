@@ -6,13 +6,6 @@ internal sealed class World
     /// <summary>The most fighters, players and bots together.</summary>
     public static readonly int MaxFighters = 16;
 
-    private readonly SortedDictionary<int, Fighter> fighters = [];
-    private readonly List<BodyInfo> others = [];
-    private readonly List<GameEvent> events = [];
-    private readonly Random random;
-    private int lastEntity;
-    private int lastEvent;
-
     /// <summary>Builds a world on the map of a seed.</summary>
     /// <param name="content">The game content.</param>
     /// <param name="seed">The seed.</param>
@@ -28,6 +21,13 @@ internal sealed class World
         Pickups = new PickupSystem(this);
         random = new Random((int)seed);
     }
+
+    private readonly SortedDictionary<int, Fighter> fighters = [];
+    private readonly List<BodyInfo> others = [];
+    private readonly List<GameEvent> events = [];
+    private readonly Random random;
+    private int lastEntity;
+    private int lastEvent;
 
     /// <summary>The game content.</summary>
     public IGameContent Content { get; }
@@ -261,7 +261,7 @@ internal sealed class World
         state.Health = kind.Health;
         state.Stamina = kind.Stamina;
         state.Mana = kind.Mana;
-        state.SafeUntil = Tick + SimTime.Ticks(2.5f);
+        state.SafeUntil = Tick + FighterMotor.WaitTicks;
         state.RiposteUntil = state.RageUntil = state.HasteUntil = state.AegisUntil = 0;
         state.RegenerationUntil = state.BurnUntil = state.ChillUntil = 0;
         state.Skill1Ready = state.Skill2Ready = state.Skill3Ready = state.Special1Ready = state.Special2Ready = 0;

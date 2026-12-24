@@ -12,10 +12,6 @@ internal interface ISoundBank
 /// <inheritdoc cref="ISoundBank" />
 internal sealed class SoundBank : ISoundBank
 {
-    private readonly int rate = 22050;
-    private readonly Random random = new(11);
-    private readonly Dictionary<SoundKind, AudioStreamWav> sounds;
-
     /// <summary>Synthesizes every sound.</summary>
     public SoundBank()
         => sounds = new Dictionary<SoundKind, AudioStreamWav>
@@ -37,6 +33,10 @@ internal sealed class SoundBank : ISoundBank
             [SoundKind.Pickup] = Make(0.34f, time => (Tone(time, time < 0.1f ? 660 : 990) + (Tone(time, time < 0.1f ? 1320 : 1980) * 0.3f)) * Fade(time, 8) * 0.3f, 1),
             [SoundKind.Click] = Make(0.05f, time => Tone(time, 520) * Fade(time, 70) * 0.35f, 1)
         };
+
+    private readonly int rate = 22050;
+    private readonly Random random = new(11);
+    private readonly Dictionary<SoundKind, AudioStreamWav> sounds;
 
     /// <inheritdoc />
     public AudioStreamWav Get(SoundKind kind)

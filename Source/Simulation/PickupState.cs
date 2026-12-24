@@ -6,6 +6,16 @@ internal sealed class PickupState
     /// <summary>The number of integers an orb takes.</summary>
     public static readonly int FieldCount = 6;
 
+    /// <summary>Reads an orb from its integers.</summary>
+    /// <param name="values">The integers.</param>
+    /// <returns>The orb.</returns>
+    public static PickupState Read(int[] values)
+    {
+        PickupState state = new();
+        state.Pass(new FieldStream(values, true));
+        return state;
+    }
+
     /// <summary>What it restores.</summary>
     public PickupKind Kind { get; set; }
 
@@ -17,16 +27,6 @@ internal sealed class PickupState
 
     /// <summary>Whether it is essence left by someone who died, which stays only for a while.</summary>
     public bool IsEssence { get; set; }
-
-    /// <summary>Reads an orb from its integers.</summary>
-    /// <param name="values">The integers.</param>
-    /// <returns>The orb.</returns>
-    public static PickupState Read(int[] values)
-    {
-        PickupState state = new();
-        state.Pass(new FieldStream(values, true));
-        return state;
-    }
 
     /// <summary>Writes the orb as integers.</summary>
     /// <returns>The integers.</returns>

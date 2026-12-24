@@ -9,6 +9,26 @@ internal readonly record struct FighterInput
     /// <summary>Largest movement value on the wire.</summary>
     public static readonly int MoveSteps = 127;
 
+    /// <summary>Builds an input from world values.</summary>
+    /// <param name="buttons">The held buttons.</param>
+    /// <param name="wish">The wanted world direction of movement.</param>
+    /// <param name="yaw">The aim yaw in radians.</param>
+    /// <param name="pitch">The aim pitch in radians.</param>
+    /// <returns>The input on the network grid.</returns>
+    public static FighterInput From(InputButtons buttons, Vector3 wish, float yaw, float pitch)
+    {
+        Vector3 flat = Heading.Flat(wish);
+        flat = flat.LengthSquared() > 1 ? flat.Normalized() : flat;
+        return new FighterInput
+        {
+            Buttons = buttons,
+            MoveX = (int)MathF.Round(flat.Dot(Heading.Right(yaw)) * MoveSteps),
+            MoveY = (int)MathF.Round(flat.Dot(Heading.Forward(yaw)) * MoveSteps),
+            Yaw = (int)MathF.Round(Heading.Wrap(yaw) * AngleSteps / MathF.Tau),
+            Pitch = (int)MathF.Round(Math.Clamp(pitch, -1.5f, 1.5f) * AngleSteps / MathF.Tau)
+        };
+    }
+
     /// <summary>The held buttons.</summary>
     public InputButtons Buttons { get; init; }
 
@@ -38,26 +58,6 @@ internal readonly record struct FighterInput
             Vector3 wish = ((Heading.Right(YawAngle) * MoveX) + (Heading.Forward(YawAngle) * MoveY)) / MoveSteps;
             return wish.LengthSquared() > 1 ? wish.Normalized() : wish;
         }
-    }
-
-    /// <summary>Builds an input from world values.</summary>
-    /// <param name="buttons">The held buttons.</param>
-    /// <param name="wish">The wanted world direction of movement.</param>
-    /// <param name="yaw">The aim yaw in radians.</param>
-    /// <param name="pitch">The aim pitch in radians.</param>
-    /// <returns>The input on the network grid.</returns>
-    public static FighterInput From(InputButtons buttons, Vector3 wish, float yaw, float pitch)
-    {
-        Vector3 flat = Heading.Flat(wish);
-        flat = flat.LengthSquared() > 1 ? flat.Normalized() : flat;
-        return new FighterInput
-        {
-            Buttons = buttons,
-            MoveX = (int)MathF.Round(flat.Dot(Heading.Right(yaw)) * MoveSteps),
-            MoveY = (int)MathF.Round(flat.Dot(Heading.Forward(yaw)) * MoveSteps),
-            Yaw = (int)MathF.Round(Heading.Wrap(yaw) * AngleSteps / MathF.Tau),
-            Pitch = (int)MathF.Round(Math.Clamp(pitch, -1.5f, 1.5f) * AngleSteps / MathF.Tau)
-        };
     }
 
     /// <summary>Forces every value into its legal range, for input off the network.</summary>

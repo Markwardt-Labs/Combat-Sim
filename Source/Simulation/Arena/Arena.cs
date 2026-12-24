@@ -15,9 +15,6 @@ internal sealed class Arena
     /// <summary>The highest edge that can be walked up.</summary>
     public static readonly float StepHeight = 0.5f;
 
-    private readonly Terrain terrain;
-    private readonly Prop[] props;
-
     /// <summary>Builds the map of a seed.</summary>
     /// <param name="seed">The seed.</param>
     public Arena(uint seed)
@@ -28,7 +25,11 @@ internal sealed class Arena
         props = [.. builder.Build()];
         Spawns = builder.Spawns;
         Pickups = builder.Pickups;
+        Decor = builder.Decor;
     }
+
+    private readonly Terrain terrain;
+    private readonly Prop[] props;
 
     /// <summary>The seed the map was built from.</summary>
     public uint Seed { get; }
@@ -41,6 +42,9 @@ internal sealed class Arena
 
     /// <summary>Where orbs appear.</summary>
     public IReadOnlyList<PickupSpot> Pickups { get; }
+
+    /// <summary>What is only there to be seen.</summary>
+    public IReadOnlyList<Decor> Decor { get; }
 
     /// <summary>Gets the height of the bare ground, without scenery.</summary>
     /// <param name="x">World X.</param>

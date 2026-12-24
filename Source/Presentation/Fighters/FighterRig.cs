@@ -1,71 +1,118 @@
 namespace Markwardt.CombatSim;
 
-/// <summary>The placeholder body of a fighter: joints that take a <see cref="Pose"/>, dressed for a class.</summary>
+/// <summary>
+/// The body of a fighter: the model of its class on a skeleton that takes a <see cref="BodyPose"/>, with its weapon in hand. The
+/// skeleton faces +Z as the humanoid profile has it, so the model is turned around to face where the fighter does.
+/// </summary>
 internal sealed partial class FighterRig : Node3D
 {
-    private readonly ModelKit kit;
-    private readonly WeaponModels weapons;
-    private readonly ClassDefinition look;
-    private readonly float hipHeight = 0.92f;
-    private readonly Node3D hips;
-    private readonly Node3D torso;
-    private readonly Node3D head;
-    private readonly Node3D armRight;
-    private readonly Node3D elbowRight;
-    private readonly Node3D handRight;
-    private readonly Node3D armLeft;
-    private readonly Node3D elbowLeft;
-    private readonly Node3D handLeft;
-    private readonly Node3D legRight;
-    private readonly Node3D kneeRight;
-    private readonly Node3D legLeft;
-    private readonly Node3D kneeLeft;
-    private readonly StandardMaterial3D overlay = new()
-    {
-        Transparency = BaseMaterial3D.TransparencyEnum.Alpha,
-        ShadingMode = BaseMaterial3D.ShadingModeEnum.Unshaded,
-        AlbedoColor = Colors.Transparent
-    };
-
-    private WeaponKind? weapon;
-    private float reach;
-
     /// <summary>Builds the body of a class.</summary>
-    /// <param name="kit">The shapes.</param>
+    /// <param name="assets">The assets.</param>
+    /// <param name="rack">How weapons are carried.</param>
     /// <param name="look">The class.</param>
-    public FighterRig(ModelKit kit, ClassDefinition look)
+    public FighterRig(IAssetLibrary assets, WeaponRack rack, ClassDefinition look)
     {
-        this.kit = kit;
-        this.look = look;
-        weapons = new WeaponModels(kit);
-        hips = Joint(this, new Vector3(0, hipHeight, 0));
-        torso = Joint(hips, new Vector3(0, 0.08f, 0));
-        head = Joint(torso, new Vector3(0, 0.54f, 0));
-        armRight = Joint(torso, new Vector3(0.25f, 0.44f, 0));
-        elbowRight = Joint(armRight, new Vector3(0, -0.29f, 0));
-        handRight = Joint(elbowRight, new Vector3(0, -0.29f, 0));
-        armLeft = Joint(torso, new Vector3(-0.25f, 0.44f, 0));
-        elbowLeft = Joint(armLeft, new Vector3(0, -0.29f, 0));
-        handLeft = Joint(elbowLeft, new Vector3(0, -0.29f, 0));
-        legRight = Joint(hips, new Vector3(0.11f, 0, 0));
-        kneeRight = Joint(legRight, new Vector3(0, -0.44f, 0));
-        legLeft = Joint(hips, new Vector3(-0.11f, 0, 0));
-        kneeLeft = Joint(legLeft, new Vector3(0, -0.44f, 0));
-        Dress();
-        Cover(this);
+        this.assets = assets;
+        this.rack = rack;
+        held = rack.Find(WeaponKind.Fists);
+        overlay.Shader = assets.Shader("BodyTint");
+        string own = $"Characters/{look.Kind}.glb";
+        model = assets.Scene(assets.Has(own) ? own : "Characters/Knight.glb");
+        AddChild(model);
+        skeleton = model.FindChildren("*", nameof(Skeleton3D), true, false).OfType<Skeleton3D>().First();
+        Frame = new BodyFrame(skeleton);
+
+        foreach (GeometryInstance3D skin in model.FindChildren("*", nameof(GeometryInstance3D), true, false).OfType<GeometryInstance3D>())
+        {
+            // A pose can carry the body far from where it rests, which is all the engine knows when it decides what is in view.
+            skin.ExtraCullMargin = 1.5f;
+            skin.Layers |= RenderLayers.Fighters;
+            skins.Add(skin);
+        }
+
+        skeleton.AddChild(holderRight);
+        skeleton.AddChild(holderLeft);
+        skeleton.AddChild(holderHips);
+        gripRight = Grip(BodyBone.RightHand, BodyBone.RightLowerArm);
+        gripLeft = Grip(BodyBone.LeftHand, BodyBone.LeftLowerArm);
+        grip = gripRight;
+        strap = Against(BodyBone.LeftHand, new Basis(Vector3.Left, Vector3.Back, Vector3.Up), Frame.Places[(int)BodyBone.LeftHand] + new Vector3(-0.02f, 0.045f, 0));
+        Vector3 down = new Vector3(0.12f, -0.38f, -0.92f).Normalized();
+        Vector3 flat = Vector3.Right.Cross(down).Normalized();
+        hip = Against(BodyBone.Hips, new Basis(down.Cross(flat), -flat, down), Frame.Places[(int)BodyBone.Hips] + new Vector3(0.17f, 0.06f, 0.03f));
+        armLength = Frame.Length(BodyBone.LeftUpperArm, BodyBone.LeftLowerArm) + Frame.Length(BodyBone.LeftLowerArm, BodyBone.LeftHand);
+        FindFingers("Right", fingersRight, 1);
+        FindFingers("Left", fingersLeft, -1);
     }
 
+    private readonly IAssetLibrary assets;
+    private readonly WeaponRack rack;
+    private readonly ArmSolver solver = new();
+    private readonly Node3D model;
+    private readonly Skeleton3D skeleton;
+    private readonly List<GeometryInstance3D> skins = [];
+    private readonly List<(int Bone, Quaternion Base, Vector3 Axis, float Open, float Closed)> fingersRight = [];
+    private readonly List<(int Bone, Quaternion Base, Vector3 Axis, float Open, float Closed)> fingersLeft = [];
+    private readonly BoneAttachment3D holderRight = new() { BoneName = nameof(BodyBone.RightHand) };
+    private readonly BoneAttachment3D holderLeft = new() { BoneName = nameof(BodyBone.LeftHand) };
+    private readonly BoneAttachment3D holderHips = new() { BoneName = nameof(BodyBone.Hips) };
+    private readonly ShaderMaterial overlay = new();
+
+    private readonly Vector3 middle = new(0, 0.95f, 0);
+    private readonly float standard = 0.92f;
+    private readonly Transform3D gripRight;
+    private readonly Transform3D gripLeft;
+    private readonly Transform3D strap;
+    private readonly Transform3D hip;
+    private readonly float armLength;
+    private Transform3D grip;
+    private HeldWeapon held;
+    private WeaponKind? weapon;
+    private float closedRight = -1;
+    private float closedLeft = -1;
+    private Color tint = Colors.Transparent;
+    private float tintCore = -1;
+    private float tintEdge = -1;
+    private bool isTinted;
+
+    /// <summary>How the skeleton rests.</summary>
+    public BodyFrame Frame { get; }
+
     /// <summary>The end of the weapon in world space.</summary>
-    public Vector3 Tip => handRight.ToGlobal(new Vector3(0, 0, -reach));
+    public Vector3 Tip => Hand() * new Vector3(0, 0, -held.Reach);
 
     /// <summary>The start of the weapon's edge in world space.</summary>
-    public Vector3 Edge => handRight.ToGlobal(new Vector3(0, 0, -reach * 0.35f));
+    public Vector3 Edge => Hand() * new Vector3(0, 0, -held.Reach * held.Edge);
 
-    /// <summary>Tints the whole body, or not at all when transparent.</summary>
-    public Color Tint
+    /// <summary>Lays a glow over the whole body, or none at all when the color is transparent.</summary>
+    /// <param name="color">The color, with how strong it is at the outline as its alpha.</param>
+    /// <param name="core">How much of that reaches the middle of the body, from 0 to 1.</param>
+    /// <param name="edge">How closely the glow keeps to the outline: about 2 for a broad one, 4 and more for a thin line.</param>
+    public void Tint(Color color, float core, float edge)
     {
-        get => overlay.AlbedoColor;
-        set => overlay.AlbedoColor = value;
+        if (tint != color)
+        {
+            tint = color;
+            overlay.SetShaderParameter("tint", color);
+        }
+
+        if (tintCore != core)
+        {
+            tintCore = core;
+            overlay.SetShaderParameter("core", core);
+        }
+
+        if (tintEdge != edge)
+        {
+            tintEdge = edge;
+            overlay.SetShaderParameter("edge", edge);
+        }
+
+        if (isTinted != color.A > 0.004f)
+        {
+            isTinted = !isTinted;
+            Cover();
+        }
     }
 
     /// <summary>Puts a weapon into the hands.</summary>
@@ -78,169 +125,187 @@ internal sealed partial class FighterRig : Node3D
         }
 
         weapon = next;
+        held = rack.Find(next);
+        grip = gripRight * new Transform3D(Basis.FromEuler(held.Turn * (MathF.PI / 180)), Vector3.Zero) * new Transform3D(Basis.Identity, new Vector3(0, 0, held.Slide));
+        closedRight = -1;
+        closedLeft = -1;
 
-        foreach (Node held in handRight.GetChildren().Concat(handLeft.GetChildren()).Where(held => held.IsInGroup("weapon")))
+        foreach (Node old in holderRight.GetChildren().Concat(holderLeft.GetChildren()).Concat(holderHips.GetChildren()))
         {
-            held.QueueFree();
+            old.QueueFree();
         }
 
-        Node3D right = new();
-        Node3D left = new();
-        right.AddToGroup("weapon");
-        left.AddToGroup("weapon");
-        handRight.AddChild(right);
-        handLeft.AddChild(left);
-        reach = weapons.Build(next, right, left);
-        Cover(right);
-        Cover(left);
+        Carry(held.Main, holderRight, grip, true);
+        Carry(held.Off, holderLeft, held.HasShield ? strap : gripLeft, false);
+        Carry(held.Worn, holderHips, hip, false);
+        Cover();
     }
 
     /// <summary>Takes a pose.</summary>
     /// <param name="pose">The pose.</param>
-    public void Take(Pose pose)
+    public void Take(BodyPose pose)
     {
-        hips.Position = new Vector3(0, hipHeight, 0) + pose.Offset;
-        hips.RotationDegrees = pose.Hips;
-        torso.RotationDegrees = pose.Torso;
-        head.RotationDegrees = pose.Head;
-        armRight.RotationDegrees = pose.ArmRight;
-        elbowRight.RotationDegrees = new Vector3(pose.ElbowRight, 0, 0);
-        handRight.RotationDegrees = pose.HandRight;
-        armLeft.RotationDegrees = pose.ArmLeft;
-        elbowLeft.RotationDegrees = new Vector3(pose.ElbowLeft, 0, 0);
-        handLeft.RotationDegrees = pose.HandLeft;
-        legRight.RotationDegrees = pose.LegRight;
-        kneeRight.RotationDegrees = new Vector3(pose.KneeRight, 0, 0);
-        legLeft.RotationDegrees = pose.LegLeft;
-        kneeLeft.RotationDegrees = new Vector3(pose.KneeLeft, 0, 0);
-    }
+        Quaternion turn = (pose.Tilt * new Quaternion(Vector3.Up, MathF.PI + pose.Turn)).Normalized();
+        model.Transform = new Transform3D(new Basis(turn), middle + new Vector3(0, pose.Lift, 0) - (pose.Tilt * middle));
 
-    private Node3D Joint(Node3D parent, Vector3 place)
-    {
-        Node3D joint = new() { Position = place };
-        parent.AddChild(joint);
-        return joint;
-    }
-
-    private void Cover(Node node)
-    {
-        if (node is MeshInstance3D mesh)
+        for (int bone = 0; bone < BodyFrame.Count; bone++)
         {
-            mesh.MaterialOverlay = overlay;
+            if (Frame.Indices[bone] >= 0)
+            {
+                skeleton.SetBonePoseRotation(Frame.Indices[bone], pose.Rotations[bone]);
+            }
         }
 
-        foreach (Node child in node.GetChildren())
+        skeleton.SetBonePosePosition(Frame.Indices[(int)BodyBone.Hips], pose.Hips * Frame.Scale);
+        bool isShared = held.Second is not null && pose.Hold > 0.5f;
+        Close(fingersRight, held.Main is null ? pose.Grip : 1, ref closedRight);
+        Close(fingersLeft, held.Off is not null || isShared ? 1 : pose.Grip, ref closedLeft);
+        Guide(pose);
+
+        if (held.Second is float second && pose.Hold > 0.01f)
         {
-            Cover(child);
+            Join(second, pose.Hold);
         }
     }
 
-    private void Dress()
+    // Where the weapon sits in a hand that rests: it points ahead out of the thumb's side with its edge along the arm.
+    private Transform3D Grip(BodyBone hand, BodyBone arm)
     {
-        bool robed = look.Kind is ClassKind.Mage or ClassKind.Sorcerer;
-        bool bare = look.Kind is ClassKind.Barbarian or ClassKind.MartialArtist;
-        Material skin = kit.Material(new Color(0.87f, 0.68f, 0.53f));
-        Material main = kit.Material(look.Color, 0, look.Kind == ClassKind.Knight ? 0.6f : 0);
-        Material accent = kit.Material(look.Accent);
-        Material dark = kit.Material(look.Color.Darkened(0.45f));
-
-        kit.Capsule(torso, 0.2f, 0.62f, new Vector3(0, 0.24f, 0), look.Kind == ClassKind.Barbarian ? skin : main).Scale = new Vector3(1.12f, 1, 0.8f);
-        kit.Cylinder(hips, 0.2f, 0.19f, 0.16f, new Vector3(0, 0.02f, 0), accent);
-        kit.Ball(head, 0.135f, new Vector3(0, 0.12f, 0), skin, new Vector3(0.92f, 1.1f, 1));
-        kit.Box(head, new Vector3(0.03f, 0.05f, 0.05f), new Vector3(0, 0.1f, -0.14f), skin);
-
-        foreach (Node3D limb in (Node3D[])[armRight, armLeft])
-        {
-            kit.Capsule(limb, 0.07f, 0.36f, new Vector3(0, -0.14f, 0), bare ? skin : main);
-        }
-
-        foreach (Node3D limb in (Node3D[])[elbowRight, elbowLeft])
-        {
-            kit.Capsule(limb, 0.055f, 0.33f, new Vector3(0, -0.13f, 0), look.Kind is ClassKind.Knight or ClassKind.Samurai ? dark : skin);
-        }
-
-        foreach (Node3D limb in (Node3D[])[handRight, handLeft])
-        {
-            kit.Ball(limb, 0.06f, Vector3.Zero, skin);
-        }
-
-        foreach (Node3D limb in (Node3D[])[legRight, legLeft])
-        {
-            kit.Capsule(limb, 0.09f, 0.52f, new Vector3(0, -0.2f, 0), look.Kind == ClassKind.Knight ? main : dark);
-        }
-
-        foreach (Node3D limb in (Node3D[])[kneeRight, kneeLeft])
-        {
-            kit.Capsule(limb, 0.065f, 0.46f, new Vector3(0, -0.2f, 0), bare ? skin : dark);
-            kit.Box(limb, new Vector3(0.11f, 0.08f, 0.24f), new Vector3(0, -0.43f, -0.04f), dark);
-        }
-
-        if (robed)
-        {
-            kit.Cylinder(hips, 0.36f, 0.2f, 0.62f, new Vector3(0, -0.26f, 0), main);
-            kit.Cylinder(hips, 0.37f, 0.35f, 0.06f, new Vector3(0, -0.56f, 0), accent);
-        }
-
-        DressForClass(accent, main);
+        Vector3 along = (Frame.Places[(int)hand] - Frame.Places[(int)arm]).Normalized();
+        Vector3 up = -along;
+        Vector3 back = Vector3.Forward;
+        return Against(hand, new Basis(up.Cross(back), up, back), Frame.Places[(int)hand] + (along * 0.085f) + new Vector3(0, -0.03f, 0));
     }
 
-    private void DressForClass(Material accent, Material main)
+    // Expresses a place of the resting skeleton against one of its bones.
+    private Transform3D Against(BodyBone bone, Basis basis, Vector3 place)
     {
-        Material steel = kit.Material(new Color(0.75f, 0.78f, 0.84f), 0, 0.8f);
-        Material gold = kit.Material(new Color(0.9f, 0.72f, 0.25f), 0, 0.7f);
-        Material dark = kit.Material(new Color(0.13f, 0.12f, 0.14f));
+        Transform3D rest = new(new Basis(Frame.Global[(int)bone]), Frame.Places[(int)bone]);
+        return rest.AffineInverse() * new Transform3D(basis, place);
+    }
 
-        switch (look.Kind)
+    private Transform3D Hand()
+        => skeleton.GlobalTransform * skeleton.GetBoneGlobalPose(Frame.Indices[(int)BodyBone.RightHand]) * grip;
+
+    private void Carry(string? name, Node3D holder, Transform3D place, bool isNeeded)
+    {
+        if (name is null)
         {
-            case ClassKind.Knight:
-                kit.Cylinder(head, 0.16f, 0.14f, 0.3f, new Vector3(0, 0.13f, 0), steel);
-                kit.Box(head, new Vector3(0.2f, 0.025f, 0.05f), new Vector3(0, 0.15f, -0.14f), dark);
-                kit.Box(head, new Vector3(0.04f, 0.16f, 0.3f), new Vector3(0, 0.34f, 0.03f), accent);
-                kit.Ball(armRight, 0.13f, new Vector3(0.02f, 0, 0), steel);
-                kit.Ball(armLeft, 0.13f, new Vector3(-0.02f, 0, 0), steel);
-                kit.Box(torso, new Vector3(0.26f, 0.5f, 0.02f), new Vector3(0, 0.15f, -0.17f), accent);
-                break;
+            return;
+        }
 
-            case ClassKind.Barbarian:
-                kit.Cylinder(head, 0.15f, 0.08f, 0.14f, new Vector3(0, 0.22f, 0), steel);
-                kit.Cylinder(head, 0.04f, 0.005f, 0.24f, new Vector3(0.18f, 0.28f, 0), kit.Material(new Color(0.93f, 0.9f, 0.8f)), new Vector3(0, 0, -45));
-                kit.Cylinder(head, 0.04f, 0.005f, 0.24f, new Vector3(-0.18f, 0.28f, 0), kit.Material(new Color(0.93f, 0.9f, 0.8f)), new Vector3(0, 0, 45));
-                kit.Ball(head, 0.1f, new Vector3(0, 0.02f, -0.08f), kit.Material(new Color(0.6f, 0.3f, 0.12f)), new Vector3(1, 1.2f, 0.7f));
-                kit.Ball(torso, 0.27f, new Vector3(0, 0.46f, 0.03f), main, new Vector3(1.15f, 0.42f, 0.8f));
-                kit.Box(torso, new Vector3(0.06f, 0.62f, 0.02f), new Vector3(0, 0.22f, -0.17f), accent, new Vector3(0, 0, 35));
-                break;
+        MeshInstance3D carried = assets.HasModel(name)
+            ? assets.Model(name)
+            : new MeshInstance3D
+            {
+                Mesh = new BoxMesh { Size = new Vector3(0.03f, 0.06f, held.Reach), Material = assets.Material("Steel") },
+                Visible = isNeeded
+            };
+        Node3D spot = new() { Transform = place };
+        carried.Layers |= RenderLayers.Fighters;
+        holder.AddChild(spot);
+        spot.AddChild(carried);
 
-            case ClassKind.Mage:
-                kit.Cylinder(head, 0.29f, 0.27f, 0.025f, new Vector3(0, 0.2f, 0), main);
-                kit.Cylinder(head, 0.16f, 0.01f, 0.45f, new Vector3(0, 0.42f, 0.02f), main, new Vector3(10, 0, 0));
-                kit.Cylinder(head, 0.165f, 0.15f, 0.05f, new Vector3(0, 0.23f, 0), accent);
-                kit.Ball(head, 0.09f, new Vector3(0, -0.02f, -0.09f), kit.Material(new Color(0.85f, 0.85f, 0.88f)), new Vector3(0.9f, 1.6f, 0.6f));
-                break;
+        if (!assets.HasModel(name))
+        {
+            carried.Position = new Vector3(0, 0, -held.Reach * 0.4f);
+        }
+    }
 
-            case ClassKind.Samurai:
-                kit.Ball(head, 0.17f, new Vector3(0, 0.17f, 0.01f), dark, new Vector3(1, 0.85f, 1));
-                kit.Cylinder(head, 0.24f, 0.16f, 0.12f, new Vector3(0, 0.1f, 0.05f), main);
-                kit.Cylinder(head, 0.02f, 0.005f, 0.26f, new Vector3(0.09f, 0.34f, -0.13f), gold, new Vector3(0, 0, -30));
-                kit.Cylinder(head, 0.02f, 0.005f, 0.26f, new Vector3(-0.09f, 0.34f, -0.13f), gold, new Vector3(0, 0, 30));
-                kit.Box(armRight, new Vector3(0.05f, 0.26f, 0.24f), new Vector3(0.09f, -0.08f, 0), main, new Vector3(0, 0, 8));
-                kit.Box(armLeft, new Vector3(0.05f, 0.26f, 0.24f), new Vector3(-0.09f, -0.08f, 0), main, new Vector3(0, 0, -8));
-                kit.Cylinder(hips, 0.28f, 0.21f, 0.24f, new Vector3(0, -0.09f, 0), main, default, 8);
-                break;
+    private void Cover()
+    {
+        foreach (GeometryInstance3D covered in skins.Concat(skeleton.FindChildren("*", nameof(MeshInstance3D), true, false).OfType<GeometryInstance3D>()))
+        {
+            covered.MaterialOverlay = isTinted ? overlay : null;
+        }
+    }
 
-            case ClassKind.MartialArtist:
-                kit.Cylinder(head, 0.14f, 0.14f, 0.045f, new Vector3(0, 0.18f, 0), accent);
-                kit.Box(head, new Vector3(0.03f, 0.2f, 0.02f), new Vector3(0.04f, 0.1f, 0.16f), accent, new Vector3(20, 0, 10));
-                kit.Ring(torso, 0.15f, 0.2f, new Vector3(0, 0.48f, 0), kit.Material(new Color(0.35f, 0.18f, 0.1f)));
-                kit.Box(hips, new Vector3(0.1f, 0.38f, 0.02f), new Vector3(0, -0.15f, -0.2f), accent);
-                break;
+    // Fingers curl around the axis that runs through the hand from front to back when it rests palm down.
+    private void FindFingers(string side, List<(int Bone, Quaternion Base, Vector3 Axis, float Open, float Closed)> fingers, float sign)
+    {
+        (string Name, float Open, float Closed)[] joints = [("Proximal", 14, 72), ("Intermediate", 18, 88), ("Distal", 10, 48)];
 
-            case ClassKind.Sorcerer:
-                kit.Cylinder(head, 0.12f, 0.07f, 0.34f, new Vector3(0, 0.36f, 0.03f), dark, new Vector3(8, 0, 0));
-                kit.Cylinder(head, 0.15f, 0.14f, 0.06f, new Vector3(0, 0.2f, 0), dark);
-                kit.Cylinder(elbowRight, 0.17f, 0.07f, 0.26f, new Vector3(0, -0.15f, 0), main);
-                kit.Cylinder(elbowLeft, 0.17f, 0.07f, 0.26f, new Vector3(0, -0.15f, 0), main);
-                kit.Box(torso, new Vector3(0.1f, 0.6f, 0.02f), new Vector3(0, 0.18f, -0.17f), accent);
-                break;
+        foreach (string finger in new[] { "Index", "Middle", "Ring", "Little" })
+        {
+            foreach ((string name, float open, float closed) in joints)
+            {
+                Add($"{side}{finger}{name}", Vector3.Back * sign, open, closed);
+            }
+        }
+
+        Add($"{side}ThumbMetacarpal", new Vector3(sign * 0.3f, -sign, 0.2f).Normalized(), 4, 26);
+        Add($"{side}ThumbProximal", new Vector3(0, -sign, 0.4f).Normalized(), 6, 34);
+        Add($"{side}ThumbDistal", new Vector3(0, -sign, 0.4f).Normalized(), 6, 42);
+
+        void Add(string name, Vector3 axis, float open, float closed)
+        {
+            int bone = skeleton.FindBone(name);
+
+            if (bone >= 0)
+            {
+                Quaternion rest = skeleton.GetBoneRest(bone).Basis.GetRotationQuaternion();
+                Vector3 local = skeleton.GetBoneGlobalRest(bone).Basis.GetRotationQuaternion().Inverse() * axis;
+                fingers.Add((bone, rest, local.Normalized(), Mathf.DegToRad(open), Mathf.DegToRad(closed)));
+            }
+        }
+    }
+
+    private void Close(List<(int Bone, Quaternion Base, Vector3 Axis, float Open, float Closed)> fingers, float amount, ref float shown)
+    {
+        if (MathF.Abs(amount - shown) < 0.01f)
+        {
+            return;
+        }
+
+        shown = amount;
+
+        foreach ((int bone, Quaternion rest, Vector3 axis, float open, float closed) in fingers)
+        {
+            skeleton.SetBonePoseRotation(bone, rest * new Quaternion(axis, Mathf.Lerp(open, closed, amount)));
+        }
+    }
+
+    // Puts the right hand where a pose wants it and points the weapon, for what no animation has: a thrust, a stab downward.
+    private void Guide(BodyPose pose)
+    {
+        int hand = Frame.Indices[(int)BodyBone.RightHand];
+
+        if (pose.Reaching > 0.01f)
+        {
+            Vector3 target = pose.Reach * (Frame.Scale / standard);
+            solver.Reach(skeleton, Frame.Indices[(int)BodyBone.RightUpperArm], Frame.Indices[(int)BodyBone.RightLowerArm], hand, target, pose.Reaching);
+        }
+
+        if (pose.Pointing > 0.01f && pose.Point.LengthSquared() > 0.001f)
+        {
+            Vector3 back = -pose.Point.Normalized();
+            Vector3 edge = pose.Facing - (back * pose.Facing.Dot(back));
+            Vector3 up = edge.LengthSquared() < 0.0001f ? back.Cross(Vector3.Right).Normalized() : -edge.Normalized();
+            Basis wanted = new(up.Cross(back), up, back);
+            solver.Turn(skeleton, hand, (wanted * grip.Basis.Inverse()).GetRotationQuaternion(), pose.Pointing);
+        }
+    }
+
+    // Brings the left hand to the weapon. Twice, since turning the hand moves the palm.
+    private void Join(float second, float weight)
+    {
+        int upper = Frame.Indices[(int)BodyBone.LeftUpperArm];
+        int lower = Frame.Indices[(int)BodyBone.LeftLowerArm];
+        int hand = Frame.Indices[(int)BodyBone.LeftHand];
+        Transform3D carried = skeleton.GetBoneGlobalPose(Frame.Indices[(int)BodyBone.RightHand]) * grip;
+        Vector3 spot = carried * new Vector3(0, 0, second);
+        Vector3 axis = carried.Basis.Z.Normalized();
+        float distance = skeleton.GetBoneGlobalPose(upper).Origin.DistanceTo(spot);
+        float share = weight * (1 - Mathf.SmoothStep(armLength * 0.97f, armLength * 1.3f, distance));
+
+        for (int pass = 0; pass < 2 && share > 0.01f; pass++)
+        {
+            Transform3D palm = skeleton.GetBoneGlobalPose(hand);
+            solver.Reach(skeleton, upper, lower, hand, spot - (palm.Basis * gripLeft.Origin), share);
+            palm = skeleton.GetBoneGlobalPose(hand);
+            Vector3 current = (palm.Basis * gripLeft.Basis.Z).Normalized();
+            Quaternion aligned = (new Quaternion(current, current.Dot(axis) >= -0.3f ? axis : -axis) * palm.Basis.GetRotationQuaternion()).Normalized();
+            solver.Turn(skeleton, hand, aligned, share);
         }
     }
 }

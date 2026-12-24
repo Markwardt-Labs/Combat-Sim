@@ -3,6 +3,18 @@ namespace Markwardt.CombatSim;
 /// <summary>The authority of a hosted game: takes input from players, advances the world and sends everyone what changed.</summary>
 internal sealed class GameServer
 {
+    /// <summary>Opens a game.</summary>
+    /// <param name="transport">The socket players reach it on.</param>
+    /// <param name="content">The game content.</param>
+    /// <param name="options">How it is hosted.</param>
+    public GameServer(ITransport transport, IGameContent content, ServerOptions options)
+    {
+        this.transport = transport;
+        this.options = options;
+        World = new World(content, options.Seed);
+        bots = new BotDirector(World, options.Bots);
+    }
+
     private readonly ITransport transport;
     private readonly ServerOptions options;
     private readonly BotDirector bots;
@@ -17,18 +29,6 @@ internal sealed class GameServer
     private uint rosterVersion = 1;
     private string rosterKey = "";
     private Roster roster = new();
-
-    /// <summary>Opens a game.</summary>
-    /// <param name="transport">The socket players reach it on.</param>
-    /// <param name="content">The game content.</param>
-    /// <param name="options">How it is hosted.</param>
-    public GameServer(ITransport transport, IGameContent content, ServerOptions options)
-    {
-        this.transport = transport;
-        this.options = options;
-        World = new World(content, options.Seed);
-        bots = new BotDirector(World, options.Bots);
-    }
 
     /// <summary>The fight itself.</summary>
     public World World { get; }

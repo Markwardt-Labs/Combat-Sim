@@ -53,8 +53,17 @@
 - `Source/Simulation/` and `Source/Content/` use no nodes, scenes or engine state, only Godot's math types.
 - All times are in ticks (`SimTime`), and deadlines are absolute ticks, so that nothing has to be counted down or sent again.
 - Moves, weapons, classes, projectiles and zones are data in `Source/Content/`. A new one should need no change to the simulation, and `ContentTests` checks that it holds together.
-- Any change to `combat.proto`, to the order or precision of a `FieldStream`, to an enum that is sent, or to the content's order bumps `NetConfig.Version`.
+- Any change to `combat.proto`, to the order or precision of a `FieldStream`, to an enum that is sent, to the content's order, or to what `ArenaBuilder` builds from a seed bumps `NetConfig.Version`: the map is never sent, so the host and every client must build the same one.
 - What a hit looks and sounds like, including the short freeze, is decided in `Source/Presentation/` and never changes the fight.
+
+## Assets
+
+- Binary files go through Git LFS by extension (`.gitattributes`); add the pattern with `git lfs track` before adding a new binary type.
+- Everything in `Assets/` is CC0 or made here, apart from the fonts (OFL), and `Assets/README.md` lists every source. Anything under another license needs its entry in `THIRD-PARTY-NOTICES.txt` first.
+- Models, characters and most textures are written by `Scripts/MakeAssets.cs` from what is in `Scripts/Support/`. Change the script and run its stage again rather than editing the output, which the next run replaces, and commit the output together with its `.import` files.
+- A model carries no look of its own: each of its material slots is only a name from `Assets/Materials/*.json`, which `AssetLibrary` builds at run time, so that a look changes in one place for everything that wears it. A name exists once across those files, and no model or scene embeds a material or a texture.
+- The characters share one skeleton (bone names and rest pose), onto which `ClipLibrary` retargets the clips and on which `FighterRig` hangs the weapons, so a change to a body keeps it. A new clip, swing or grip is data in `ClipLibrary`, `SwingBook` and `WeaponRack`.
+- What stands on the map comes from `ArenaBuilder`, as a `Prop` when fighters collide with it and as a `Decor` when they do not, and `ArenaView` only draws it. What the presentation scatters by itself (`Vegetation`: grass, ferns, shrubs) never blocks a fighter or the camera.
 
 ## Verification
 

@@ -27,6 +27,12 @@ internal sealed class FighterMotor(IGameContent content, Arena arena)
     /// <summary>The longest a wall can be run.</summary>
     public static readonly int WallRunTicks = 28;
 
+    /// <summary>How long a fighter that has arrived and does nothing stays untouchable, for a player who cannot act yet.</summary>
+    public static readonly int WaitTicks = SimTime.Ticks(12);
+
+    /// <summary>How long a fighter that has arrived stays untouchable once it stirs.</summary>
+    public static readonly int ArrivalTicks = SimTime.Ticks(2.5f);
+
     /// <summary>Fury needed for an ultimate.</summary>
     public static readonly float FullFury = 100;
 
@@ -92,6 +98,12 @@ internal sealed class FighterMotor(IGameContent content, Arena arena)
 
         if (state.IsAlive)
         {
+            // Whoever arrives may still be looking at a loading screen, so the wait for the first sign of life is not taken from the protection.
+            if (state.SafeUntil - tick > ArrivalTicks && (input.Buttons != InputButtons.None || input.MoveX != 0 || input.MoveY != 0))
+            {
+                state.SafeUntil = tick + ArrivalTicks;
+            }
+
             state.AimYaw = input.YawAngle;
             state.AimPitch = input.PitchAngle;
             Recover(state, tick);

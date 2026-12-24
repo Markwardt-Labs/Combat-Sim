@@ -42,8 +42,6 @@ internal interface IGameContent
 /// <inheritdoc cref="IGameContent" />
 internal sealed class GameContent : IGameContent
 {
-    private readonly MoveBook book = new();
-
     /// <summary>Builds all content. The order is part of the network protocol, since moves are sent by index.</summary>
     public GameContent()
     {
@@ -102,6 +100,8 @@ internal sealed class GameContent : IGameContent
         Projectiles = new ProjectileCatalog().Build();
         Zones = new ZoneCatalog().Build();
     }
+
+    private readonly MoveBook book = new();
 
     /// <inheritdoc />
     public IReadOnlyList<MoveDefinition> Moves => book.Moves;

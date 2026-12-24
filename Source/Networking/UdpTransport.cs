@@ -21,11 +21,6 @@ internal interface ITransport : IDisposable
 [ExcludeFromCodeCoverage]
 internal sealed class UdpTransport : ITransport
 {
-    private readonly Socket socket;
-    private readonly ConcurrentQueue<Datagram> received = new();
-    private readonly CancellationTokenSource stopping = new();
-    private readonly int maxQueued = 4096;
-
     /// <summary>Opens a socket.</summary>
     /// <param name="port">The local port, or zero for any free one.</param>
     /// <exception cref="SocketException">The port is taken.</exception>
@@ -51,6 +46,11 @@ internal sealed class UdpTransport : ITransport
         Port = ((IPEndPoint)socket.LocalEndPoint!).Port;
         _ = Task.Run(() => Receive(stopping.Token));
     }
+
+    private readonly Socket socket;
+    private readonly ConcurrentQueue<Datagram> received = new();
+    private readonly CancellationTokenSource stopping = new();
+    private readonly int maxQueued = 4096;
 
     /// <inheritdoc />
     public int Port { get; }

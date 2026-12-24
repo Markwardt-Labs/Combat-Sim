@@ -6,23 +6,56 @@ namespace Markwardt.CombatSim;
 /// </summary>
 internal sealed partial class CameraRig : Camera3D
 {
-    private readonly float distance = 6.4f;
-    private readonly float pivotHeight = 1.45f;
-    private readonly float usualFov = 62;
+    private readonly float distance = 5.3f;
+    private readonly float pivotHeight = 1.5f;
+    private readonly float usualFov = 60;
+    private readonly float lockAside = 0.45f;
     private float yaw;
     private float pitch = -0.24f;
-    private float shownDistance = 6.4f;
+    private float shownDistance = 5.3f;
     private Vector3 pivot;
     private bool isPlaced;
     private float shake;
     private float punch;
     private float idleLook;
 
+    // Two lights that fall on fighters alone keep them readable in the dusk: one from beyond them for an edge, a faint one from the camera.
+    private readonly OmniLight3D rim = new()
+    {
+        TopLevel = true,
+        LightColor = new Color(0.74f, 0.86f, 1),
+        LightEnergy = 3.2f,
+        LightSpecular = 0.8f,
+        OmniRange = 11,
+        OmniAttenuation = 0.6f,
+        LightCullMask = RenderLayers.Fighters,
+        LightVolumetricFogEnergy = 0
+    };
+
+    private readonly OmniLight3D fill = new()
+    {
+        TopLevel = true,
+        LightColor = new Color(1, 0.93f, 0.85f),
+        LightEnergy = 0.7f,
+        LightSpecular = 0.2f,
+        OmniRange = 14,
+        OmniAttenuation = 0.5f,
+        LightCullMask = RenderLayers.Fighters,
+        LightVolumetricFogEnergy = 0
+    };
+
     /// <summary>The yaw of the picture.</summary>
     public float Yaw => yaw;
 
     /// <summary>The direction of the picture.</summary>
     public Vector3 Look => Heading.Aim(yaw, pitch);
+
+    /// <inheritdoc />
+    public override void _Ready()
+    {
+        AddChild(rim);
+        AddChild(fill);
+    }
 
     /// <summary>Points the camera somewhere at once.</summary>
     /// <param name="direction">The yaw to look along.</param>
@@ -82,7 +115,11 @@ internal sealed partial class CameraRig : Camera3D
 
             if (offset.Length() > 0.8f)
             {
-                yaw = Heading.Wrap(yaw + (Heading.Wrap(Heading.Of(offset) - yaw) * (1 - MathF.Exp(-7 * delta))));
+                // From straight behind, the own fighter hides whoever stands close in front of it. So up close the camera keeps to the side of that line it is on already, and both are seen next to each other.
+                float along = Heading.Of(offset);
+                float aside = lockAside * (1 - Math.Clamp((offset.Length() - 2) / 4, 0, 1));
+                float goal = along + (Heading.Wrap(yaw - along) >= 0 ? aside : -aside);
+                yaw = Heading.Wrap(yaw + (Heading.Wrap(goal - yaw) * (1 - MathF.Exp(-7 * delta))));
             }
 
             pitch = Mathf.Lerp(pitch, -0.26f, 1 - MathF.Exp(-3 * delta));
@@ -134,5 +171,7 @@ internal sealed partial class CameraRig : Camera3D
         Position = Position with { Y = MathF.Max(Position.Y, arena.TerrainHeight(Position.X, Position.Z) + 0.3f) };
         Rotation = new Vector3(pitch, yaw, jolt.X * 0.25f);
         Fov = usualFov - punch;
+        rim.GlobalPosition = pivot + (Heading.Forward(yaw) * 3.4f) + (Heading.Right(yaw) * 1.6f) + new Vector3(0, 2.4f, 0);
+        fill.GlobalPosition = Position + new Vector3(0, 0.8f, 0);
     }
 }

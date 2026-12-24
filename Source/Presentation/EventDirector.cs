@@ -11,8 +11,7 @@ namespace Markwardt.CombatSim;
 internal sealed class EventDirector(GameClient client, IGameContent content, FighterLayer fighters, EffectLayer effects, SoundLayer sounds, CameraRig camera, Hud hud)
 {
     private readonly Vector3 chest = new(0, 1.1f, 0);
-    private readonly Color steel = new(1, 0.9f, 0.6f);
-    private readonly Color blood = new(0.9f, 0.12f, 0.1f);
+    private readonly BlowReader blows = new(client, content, fighters);
 
     /// <summary>Shows everything that is due.</summary>
     public void Direct()
@@ -36,7 +35,7 @@ internal sealed class EventDirector(GameClient client, IGameContent content, Fig
                 break;
 
             case GameEventKind.Block:
-                effects.Sparks(place, steel, 12, 6);
+                effects.Block(blows.Clash(happening, false));
                 sounds.Play(SoundKind.Block, place);
                 fighters.Find(happening.Target)?.Flash(Colors.White, 0.05f);
                 Jolt(isMine || isMe, 0.2f, 0);
@@ -44,8 +43,7 @@ internal sealed class EventDirector(GameClient client, IGameContent content, Fig
 
             case GameEventKind.Parry or GameEventKind.Counter:
                 Vector3 parrier = (fighters.Find(happening.Source)?.Position ?? happening.Position) + chest;
-                effects.Sparks(parrier, new Color(1, 0.95f, 0.7f), 26, 10);
-                effects.Burst(parrier, new Color(1, 0.9f, 0.6f), 1.3f);
+                effects.Parry(blows.Clash(happening, true), happening.Kind == GameEventKind.Counter);
                 effects.Words(parrier + chest, happening.Kind == GameEventKind.Parry ? "PARRY" : "COUNTER", new Color(1, 0.9f, 0.4f));
                 sounds.Play(SoundKind.Parry, parrier);
                 Freeze(happening, 0.13f);
@@ -53,7 +51,7 @@ internal sealed class EventDirector(GameClient client, IGameContent content, Fig
                 break;
 
             case GameEventKind.GuardBreak:
-                effects.Burst(place, new Color(1, 0.4f, 0.2f), 1.4f);
+                effects.GuardBreak(blows.Clash(happening, false));
                 effects.Words(place + chest, "GUARD BREAK", new Color(1, 0.5f, 0.25f));
                 sounds.Play(SoundKind.GuardBreak, place);
                 Freeze(happening, 0.1f);
@@ -62,7 +60,7 @@ internal sealed class EventDirector(GameClient client, IGameContent content, Fig
 
             case GameEventKind.PerfectDodge:
                 effects.Words(place + chest, "EVADED", new Color(0.6f, 0.9f, 1), 40);
-                effects.Shock(place - chest, new Color(0.6f, 0.9f, 1), 1.8f);
+                effects.Evade(place - chest);
                 Jolt(isMe, 0, 5);
                 break;
 
@@ -71,14 +69,26 @@ internal sealed class EventDirector(GameClient client, IGameContent content, Fig
 
                 if (happening.Kind == GameEventKind.GrabBreak)
                 {
+                    effects.GrabBreak(place, blows.Ground(place));
                     effects.Words(place + chest, "BROKE FREE", new Color(0.8f, 1, 0.7f), 40);
+                }
+                else
+                {
+                    effects.Grab(place, blows.Ground(place));
                 }
 
                 break;
 
             case GameEventKind.Throw or GameEventKind.WallSplat:
-                effects.Shock(place - chest, steel, 2.6f);
-                effects.Sparks(place - (chest * 0.8f), new Color(0.7f, 0.65f, 0.55f), 20, 7, 0.08f);
+                if (happening.Kind == GameEventKind.WallSplat)
+                {
+                    effects.Crash(blows.Crash(happening));
+                }
+                else
+                {
+                    effects.Slam((place - chest) with { Y = blows.Ground(place) }, 0.8f);
+                }
+
                 sounds.Play(SoundKind.HeavyHit, place);
                 Numbers(happening, place, isMine, isMe);
                 Freeze(happening, 0.1f);
@@ -90,7 +100,7 @@ internal sealed class EventDirector(GameClient client, IGameContent content, Fig
                 break;
 
             case GameEventKind.Spawn:
-                effects.Pillar(place - chest, new Color(0.7f, 0.85f, 1), 0.8f, 6);
+                effects.Spawn(place - chest);
                 break;
 
             case GameEventKind.Impact:
@@ -102,20 +112,20 @@ internal sealed class EventDirector(GameClient client, IGameContent content, Fig
                 break;
 
             case GameEventKind.Pickup:
-                effects.Burst(place, new Color(0.7f, 1, 0.8f), 0.9f);
+                effects.Pickup(place, (PickupKind)happening.Value);
                 sounds.Play(SoundKind.Pickup, place, isMe ? 0 : -10);
                 break;
 
             case GameEventKind.Chat:
-                hud.AddLine($"{NameOf(happening.Source)}: {happening.Text}", Colors.White);
+                hud.Say(NameOf(happening.Source), happening.Text);
                 break;
 
             case GameEventKind.Join:
-                hud.AddLine($"{happening.Text} entered the fray", new Color(0.7f, 0.8f, 0.9f));
+                hud.Tell($"{happening.Text} entered the fray", new Color(0.7f, 0.8f, 0.9f));
                 break;
 
             case GameEventKind.Leave:
-                hud.AddLine($"{happening.Text} left", new Color(0.6f, 0.65f, 0.7f));
+                hud.Tell($"{happening.Text} left", new Color(0.6f, 0.65f, 0.7f));
                 break;
         }
     }
@@ -123,9 +133,7 @@ internal sealed class EventDirector(GameClient client, IGameContent content, Fig
     private void ShowHit(GameEvent happening, Vector3 place, bool isMine, bool isMe)
     {
         bool isHeavy = happening.Value >= 15;
-        Color cut = isMe ? new Color(1, 0.3f, 0.25f) : new Color(0.9f, 0.96f, 1);
-        effects.Slash(place, cut, isHeavy ? 3.4f : 2.2f);
-        effects.Sparks(place, blood, isHeavy ? 26 : 14, isHeavy ? 8 : 5.5f, 0.06f);
+        effects.Hit(blows.Read(happening), isMe);
         sounds.Play(isHeavy ? SoundKind.HeavyHit : SoundKind.Hit, place);
         fighters.Find(happening.Target)?.Flash(isMe ? new Color(1, 0.25f, 0.2f) : Colors.White, 0.07f);
         Freeze(happening, isHeavy ? 0.11f : 0.055f);
@@ -145,16 +153,15 @@ internal sealed class EventDirector(GameClient client, IGameContent content, Fig
 
     private void ShowDeath(GameEvent happening, Vector3 place, bool isMine, bool isMe)
     {
-        effects.Sparks(place, blood, 40, 9, 0.08f);
-        effects.Burst(place, new Color(1, 0.3f, 0.2f), 1.6f, 0.35f);
+        effects.Death(blows.Read(happening));
         sounds.Play(SoundKind.Death, place);
         Jolt(isMine || isMe, 0.8f, 9);
-        string victim = NameOf(happening.Target);
-        hud.AddLine(happening.Source == 0 ? $"{victim} fell" : $"{NameOf(happening.Source)} slew {victim}", isMine ? new Color(1, 0.85f, 0.4f) : isMe ? new Color(1, 0.45f, 0.4f) : new Color(0.85f, 0.85f, 0.85f));
+        string killer = happening.Source == 0 ? "" : NameOf(happening.Source);
+        hud.ReportDeath(killer, NameOf(happening.Target), isMine, isMe);
 
         if (isMe)
         {
-            hud.Killer = happening.Source == 0 ? "" : NameOf(happening.Source);
+            hud.Killer = killer;
         }
     }
 
@@ -162,39 +169,30 @@ internal sealed class EventDirector(GameClient client, IGameContent content, Fig
     {
         ProjectileDefinition projectile = content.Projectiles[Math.Clamp(happening.Value, 0, content.Projectiles.Count - 1)];
 
+        effects.Spells.Impact(projectile, happening.Position, blows.Ground(happening.Position));
+
         if (projectile.Blast > 0)
         {
-            effects.Burst(happening.Position, projectile.Color, projectile.Blast);
-            effects.Sparks(happening.Position, projectile.Color, 30, 9, 0.09f);
             sounds.Play(SoundKind.Blast, happening.Position);
-            return;
         }
-
-        effects.Sparks(happening.Position, projectile.Color, 8, 4);
     }
 
     private void ShowZoneStrike(GameEvent happening)
     {
         ZoneDefinition zone = content.Zones[Math.Clamp(happening.Value, 0, content.Zones.Count - 1)];
+        effects.Spells.Strike(zone, happening.Position);
 
         switch (zone.Kind)
         {
             case ZoneKind.ThunderSeal:
-                effects.Pillar(happening.Position, zone.Color, 0.5f, 22);
-                effects.Shock(happening.Position, zone.Color, zone.Radius);
                 sounds.Play(SoundKind.Thunder, happening.Position);
                 break;
 
             case ZoneKind.DragonStorm:
-                effects.Shock(happening.Position, zone.Color, zone.Radius, 0.25f);
                 sounds.Play(SoundKind.HeavySwing, happening.Position);
                 break;
 
             default:
-                effects.Pillar(happening.Position, zone.Color, zone.Radius * 0.6f, zone.Kind == ZoneKind.Judgement ? 18 : 5);
-                effects.Shock(happening.Position, zone.Color, zone.Radius * 1.2f);
-                effects.Burst(happening.Position, zone.Color, zone.Radius);
-                effects.Sparks(happening.Position, zone.Color, 40, 11, 0.12f);
                 sounds.Play(SoundKind.Blast, happening.Position);
                 float closeness = 1 - Math.Clamp(camera.Position.DistanceTo(happening.Position) / 30, 0, 1);
                 camera.Shake(closeness);

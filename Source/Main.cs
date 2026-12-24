@@ -19,6 +19,14 @@ internal sealed partial class Main : Node
     [Inject]
     public required ISoundBank Sounds { get; init; }
 
+    /// <summary>Where models, materials and textures come from.</summary>
+    [Inject]
+    public required IAssetLibrary Assets { get; init; }
+
+    /// <summary>The animations.</summary>
+    [Inject]
+    public required IClipLibrary Clips { get; init; }
+
     /// <summary>The game being played, or null.</summary>
     public GameScreen? Screen { get; private set; }
 
@@ -84,7 +92,7 @@ internal sealed partial class Main : Node
         }
         catch (SocketException)
         {
-            ShowMenu($"Port {port} is taken. Choose another one.");
+            Refuse($"Port {port} is taken. Choose another one.");
             return;
         }
 
@@ -105,7 +113,7 @@ internal sealed partial class Main : Node
 
         if (host is null)
         {
-            ShowMenu($"\"{address}\" is not a known address.");
+            Refuse($"\"{address}\" is not a known address.");
             return;
         }
 
@@ -116,6 +124,11 @@ internal sealed partial class Main : Node
     /// <param name="reason">Why, or nothing.</param>
     public void Leave(string reason)
     {
+        if (reason.Length > 0)
+        {
+            GD.Print($"Left the game: {reason}");
+        }
+
         Screen?.QueueFree();
         Screen = null;
         server?.Dispose();
@@ -152,7 +165,7 @@ internal sealed partial class Main : Node
         GameClient client = new(new UdpTransport(), host, Content, input, name ?? Settings.Current.Name, Settings.Current.Loadout);
         menu?.QueueFree();
         menu = null;
-        Screen = new GameScreen(client, input, Content, Settings, Sounds, note);
+        Screen = new GameScreen(client, input, Content, Settings, Sounds, Assets, Clips, note);
         Screen.Ended += Leave;
         AddChild(Screen);
     }
@@ -160,10 +173,23 @@ internal sealed partial class Main : Node
     private void ShowMenu(string message)
     {
         menu?.QueueFree();
-        menu = new MainMenu(ui, Content, Settings, message);
+        menu = new MainMenu(ui, Content, Settings, Assets, Clips, message);
         menu.HostWanted += (port, bots) => Host(port, bots);
         menu.JoinWanted += address => Join(address);
         AddChild(menu);
+    }
+
+    // A game that could not be started leaves the player on the page it was asked for.
+    private void Refuse(string message)
+    {
+        if (menu is null)
+        {
+            ShowMenu(message);
+        }
+        else
+        {
+            menu.Notify(message, "That did not work");
+        }
     }
 
     private async Task<IPEndPoint?> Resolve(string address)

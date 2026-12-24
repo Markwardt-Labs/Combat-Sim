@@ -44,6 +44,25 @@ internal sealed class TargetFinder
             return distance > shotRange || angle > 0.6f || !arena.IsClear(from + eye, other.Position + eye) ? null : (angle * 30) + (distance * 0.5f);
         });
 
+    /// <summary>Chooses whoever comes next on one side of someone in the picture, for moving a lock on.</summary>
+    /// <param name="eye">Where the camera is.</param>
+    /// <param name="center">Where the one in the picture stands.</param>
+    /// <param name="from">Where the player's fighter is.</param>
+    /// <param name="side">The side to look on: 1 for the right, -1 for the left.</param>
+    /// <param name="range">How far from the player's fighter someone may be.</param>
+    /// <param name="others">Everyone else.</param>
+    /// <returns>The target, or null when nobody is on that side.</returns>
+    public ShownFighter? Beside(Vector3 eye, Vector3 center, Vector3 from, int side, float range, IEnumerable<ShownFighter> others)
+    {
+        float toward = Heading.Of(center - eye);
+        return Best(others, other =>
+        {
+            // A turn to the right lowers the yaw, so the right side is the one of the smaller angles.
+            float angle = -side * Heading.Wrap(Heading.Of(other.Position - eye) - toward);
+            return other.Position.DistanceTo(from) > range || angle < 0.02f || angle > 2 ? null : angle;
+        });
+    }
+
     private ShownFighter? Best(IEnumerable<ShownFighter> others, Func<ShownFighter, float?> judge)
     {
         ShownFighter? best = null;

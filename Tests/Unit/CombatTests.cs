@@ -307,6 +307,38 @@ internal sealed class CombatTests(Node testScene) : TestClass(testScene)
         duel.Victim.State.Position.DistanceTo(duel.Attacker.State.Position).ShouldBeGreaterThan(15);
     }
 
+    /// <summary>Whoever arrives cannot be touched until a moment after they first stir, so that nobody falls behind a loading screen, but not forever.</summary>
+    [Test]
+    public void ArrivalsAreSafeUntilTheyStir()
+    {
+        World world = new(TestGame.Content, 1);
+        Loadout loadout = new(ClassKind.Knight, WeaponKind.Longsword, WeaponKind.SwordAndShield);
+        Fighter eager = world.Add("Eager", loadout);
+        Fighter late = world.Add("Late", loadout);
+        Fighter away = world.Add("Away", loadout);
+        FighterInput walk = FighterInput.From(InputButtons.None, Vector3.Back, 0, 0);
+        eager.Input = walk;
+
+        for (int tick = 0; tick < SimTime.Ticks(5); tick++)
+        {
+            world.Step();
+        }
+
+        world.Motor.IsUntouchable(eager.State, world.Tick).ShouldBeFalse();
+        world.Motor.IsUntouchable(late.State, world.Tick).ShouldBeTrue();
+        late.Input = walk;
+        world.Step();
+        late.State.SafeUntil.ShouldBe(world.Tick + FighterMotor.ArrivalTicks);
+
+        for (int tick = 0; tick < FighterMotor.WaitTicks; tick++)
+        {
+            world.Step();
+        }
+
+        world.Motor.IsUntouchable(late.State, world.Tick).ShouldBeFalse();
+        world.Motor.IsUntouchable(away.State, world.Tick).ShouldBeFalse();
+    }
+
     /// <summary>No string of hits holds a victim forever.</summary>
     [Test]
     public void JugglesEnd()

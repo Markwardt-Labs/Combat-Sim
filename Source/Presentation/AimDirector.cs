@@ -24,6 +24,18 @@ internal sealed class AimDirector(IGameContent content, PlayerInput input, Camer
     public void ToggleLock(ShownFighter own, Arena arena, IReadOnlyList<ShownFighter> fighters)
         => lockedId = lockedId is null ? (finder.ForShot(own.Position, camera.Look, arena, fighters) ?? finder.ForStrike(own.Position, Vector3.Zero, camera.Yaw, fighters))?.Id : null;
 
+    /// <summary>Moves the lock on to the next enemy on one side of the locked one, as the picture shows them.</summary>
+    /// <param name="own">The player's fighter.</param>
+    /// <param name="fighters">All fighters.</param>
+    /// <param name="side">The side: 1 for the right, -1 for the left.</param>
+    public void ShiftLock(ShownFighter own, IReadOnlyList<ShownFighter> fighters, int side)
+    {
+        if (Locked is { } locked && finder.Beside(camera.Position, locked.Position, own.Position, side, lockRange, fighters) is { } next)
+        {
+            lockedId = next.Id;
+        }
+    }
+
     /// <summary>Aims for the coming ticks.</summary>
     /// <param name="own">The player's fighter.</param>
     /// <param name="arena">The map.</param>

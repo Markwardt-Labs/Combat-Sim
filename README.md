@@ -4,7 +4,7 @@
 
 # Combat Sim
 
-A third-person action combat game for up to 16 players, built with Godot 4.7.2 and C#, with the camera and pace of the classic ninja action games. Knights, barbarians and mages meet samurai, martial artists and sorcerers on one open map, where everyone fights everyone and the fallen come back a few seconds later. Fighters chain combos, launch and juggle, block, parry, counter, dodge, grab, throw, run along walls, cast magic and switch between two of ten weapons in the middle of a string. One player hosts, the others join over UDP, and bots fill the gaps. The art and sound are placeholders made in code.
+A third-person action combat game for up to 16 players, built with Godot 4.7.2 and C#, with the camera and pace of the classic ninja action games. Knights, barbarians and mages meet samurai, martial artists and sorcerers on one open map, where everyone fights everyone and the fallen come back a few seconds later. Fighters chain combos, launch and juggle, block, parry, counter, dodge, grab, throw, run along walls, cast magic and switch between two of ten weapons in the middle of a string. One player hosts, the others join over UDP, and bots fill the gaps. The valley is a dark, rain-soaked place between a ruined castle and an overgrown shrine, built from CC0 sources and models made here; the sound is still synthesized in code.
 
 ## Requirements
 
@@ -25,8 +25,8 @@ Download the `.zip` for your platform from the latest [Release](https://github.c
 | [Docs/Usage.md](Docs/Usage.md) | Player guide: hosting, joining, controls, how fighting works, launch options, dedicated server |
 | [Docs/Architecture.md](Docs/Architecture.md) | Design decisions and their reasons |
 | [Docs/Project.md](Docs/Project.md) | Repository tooling: scripts, running from source, scripted scenarios, publishing, CI |
-| [Docs/Components/](Docs/Components) | One file per complex internal component: networking, combat, presentation |
+| [Docs/Components/](Docs/Components) | One file per complex internal component: networking, combat, presentation, animation, scenery, assets, interface |
 
 ## License
 
-[MIT](LICENSE). Released builds include third-party software listed in [THIRD-PARTY-NOTICES.txt](THIRD-PARTY-NOTICES.txt).
+[MIT](LICENSE). Released builds include third-party software and fonts listed in [THIRD-PARTY-NOTICES.txt](THIRD-PARTY-NOTICES.txt). The art in `Assets/` is made from CC0 sources, which [Assets/README.md](Assets/README.md) lists.

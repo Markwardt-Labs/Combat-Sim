@@ -1,0 +1,19 @@
+{
+  "RockMossA": {"set": "RockMossA", "size": 1, "tint": "c9c9c2", "moss": 0.4},
+  "RockMossB": {"set": "RockMossB", "size": 1, "moss": 0.35},
+  "StumpA": {"set": "StumpA", "size": 1, "moss": 0.4},
+  "StumpB": {"set": "StumpB", "size": 1, "moss": 0.4},
+  "CliffRock": {"set": "CliffRock", "size": 1, "moss": 0.55},
+  "TrunkOak": {"set": "BarkMossy", "size": 2.0, "tint": "8f8a80", "moss": 0.6, "climb": 0.75, "wet": 0.6, "lean": 0.006},
+  "TrunkCedar": {"set": "BarkCedar", "size": 1.7, "tint": "d8c4b4", "moss": 0.5, "climb": 0.45, "wet": 0.6, "lean": 0.004},
+  "TrunkCherry": {"set": "BarkCherry", "size": 1.4, "tint": "6e625c", "moss": 0.4, "climb": 0.5, "wet": 0.6, "lean": 0.008},
+  "BambooCulm": {"tint": "5f7440", "rough": 0.34, "lean": 0.03},
+  "LeavesOak": {"kind": "foliage", "color": "Textures/LeavesOak/LeavesOak_Color.png", "tint": "6f8658", "lean": 0.006, "flutter": 0.035, "through": 0.8},
+  "LeavesMaple": {"kind": "foliage", "color": "Textures/LeavesMaple/LeavesMaple_Color.png", "tint": "dc7048", "lean": 0.008, "flutter": 0.04, "through": 0.8},
+  "LeavesCedar": {"kind": "foliage", "color": "Textures/LeavesCedar/LeavesCedar_Color.png", "tint": "6c8a6a", "lean": 0.004, "flutter": 0.03, "through": 0.15},
+  "LeavesBamboo": {"kind": "foliage", "color": "Textures/LeavesBamboo/LeavesBamboo_Color.png", "tint": "86a070", "lean": 0.03, "flutter": 0.05, "through": 0.4},
+  "Blossom": {"kind": "foliage", "color": "Textures/Blossom/Blossom_Color.png", "tint": "e6d8dc", "lean": 0.008, "flutter": 0.04, "through": 0.5, "rough": 0.7},
+  "Grass": {"kind": "foliage", "color": "Textures/Grass/Grass_Color.png", "tint": "d6d2b8", "lean": 0.22, "reach": 46, "through": 0.2},
+  "Fern": {"kind": "foliage", "color": "Textures/Fern/Fern_Color.png", "normal": "Textures/Fern/Fern_Normal.jpg", "tint": "c4d4b0", "lean": 0.1, "reach": 60},
+  "Shrub": {"kind": "foliage", "color": "Textures/Shrub/Shrub_Color.png", "normal": "Textures/Shrub/Shrub_Normal.jpg", "tint": "8a9c78", "lean": 0.12, "reach": 46}
+}

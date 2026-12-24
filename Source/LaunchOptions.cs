@@ -3,8 +3,6 @@ namespace Markwardt.CombatSim;
 /// <summary>What the command line asks for, after the <c>--</c> that separates the game's options from the engine's.</summary>
 internal sealed class LaunchOptions
 {
-    private readonly Dictionary<string, string> values;
-
     /// <summary>Reads options of the form <c>--name</c> or <c>--name=value</c>.</summary>
     /// <param name="arguments">The arguments.</param>
     public LaunchOptions(IEnumerable<string> arguments)
@@ -13,6 +11,8 @@ internal sealed class LaunchOptions
             .Select(argument => argument[2..].Split('=', 2))
             .GroupBy(parts => parts[0])
             .ToDictionary(group => group.Key, group => group.Last().Length > 1 ? group.Last()[1] : "");
+
+    private readonly Dictionary<string, string> values;
 
     /// <summary>Whether to only host, without a player or a picture.</summary>
     public bool IsServer => values.ContainsKey("server");

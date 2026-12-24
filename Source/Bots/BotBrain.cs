@@ -4,18 +4,27 @@ namespace Markwardt.CombatSim;
 /// <param name="world">The world it plays in.</param>
 /// <param name="self">Its fighter.</param>
 /// <param name="skill">How well it plays.</param>
+/// <param name="nav">What it knows of the map.</param>
 /// <param name="random">Its source of chance.</param>
-internal sealed class BotBrain(World world, Fighter self, BotSkill skill, Random random)
+internal sealed class BotBrain(World world, Fighter self, BotSkill skill, NavGrid nav, Random random)
 {
+    private readonly List<int> route = [];
+    private readonly int planTicks = 24;
+    private readonly int lookAhead = 24;
+    private readonly int stuckTicks = 30;
     private InputButtons held;
     private int heldUntil;
     private int nextDecision;
     private int nextDefence;
     private float strafe = 1;
     private Vector3 lastPlace;
-    private int stuckTicks;
+    private int walkedTicks;
     private int detourUntil;
     private float detour;
+    private int nextPlan;
+
+    /// <summary>How often it had to free itself from scenery it was stuck at.</summary>
+    public int Detours { get; private set; }
 
     /// <summary>Decides the input for the next tick.</summary>
     /// <returns>The input.</returns>
@@ -35,20 +44,22 @@ internal sealed class BotBrain(World world, Fighter self, BotSkill skill, Random
         float pitch = MathF.Atan2(offset.Y, MathF.Max(distance, 0.5f));
         bool ranged = world.Content.Weapons[(int)state.Weapon].Ranged;
         InputButtons buttons = world.Tick < heldUntil ? held : InputButtons.None;
+        Vector3? way = FindWay(enemy.State.Position);
 
         if (world.Tick >= heldUntil)
         {
             held = InputButtons.None;
 
-            if (!Defend(enemy, distance) && !Juggle(enemy, distance) && world.Tick >= nextDecision)
+            // With something in between there is nothing to strike at yet.
+            if (!Defend(enemy, distance) && !Juggle(enemy, distance) && way is null && world.Tick >= nextDecision)
             {
                 Decide(state, distance, ranged);
             }
         }
 
-        Vector3 wish = Move(offset, distance, ranged ? 9 : 1.9f, yaw);
+        Vector3 wish = Move(offset, distance, ranged ? 9 : 1.9f, yaw, way);
 
-        if (distance < 12)
+        if (distance < 12 && way is null)
         {
             buttons |= InputButtons.Focus;
         }
@@ -171,24 +182,64 @@ internal sealed class BotBrain(World world, Fighter self, BotSkill skill, Random
         heldUntil = world.Tick + ticks;
     }
 
-    private Vector3 Move(Vector3 offset, float distance, float preferred, float yaw)
+    // Where to walk now while the enemy cannot be walked to in a straight line, or nothing when it can or no way is known.
+    private Vector3? FindWay(Vector3 goal)
     {
-        if (world.Tick % 30 == 0)
-        {
-            stuckTicks = distance > preferred + 1 && self.State.Position.DistanceTo(lastPlace) < 0.7f ? stuckTicks + 30 : 0;
-            lastPlace = self.State.Position;
+        int from = nav.Cell(self.State.Position);
+        int to = nav.Cell(goal);
 
-            if (stuckTicks >= 30)
+        if (from < 0 || to < 0 || nav.IsDirect(from, to))
+        {
+            route.Clear();
+            return null;
+        }
+
+        if (world.Tick >= nextPlan || route.Count == 0)
+        {
+            nextPlan = world.Tick + planTicks + random.Next(8);
+            nav.Plan(from, to, route);
+        }
+
+        // Heading for the farthest cell of the way that can be walked to straight on cuts every corner that can be cut.
+        for (int index = Math.Min(route.Count, lookAhead) - 1; index > 0; index--)
+        {
+            if (nav.IsDirect(from, route[index]))
             {
-                detour = random.NextSingle() < 0.5f ? 1.5f : -1.5f;
-                detourUntil = world.Tick + 50 + random.Next(60);
-                stuckTicks = 0;
+                route.RemoveRange(0, index);
+                break;
             }
         }
 
-        if (world.Tick < detourUntil)
+        return route.Count > 0 ? nav.Place(route[0]) : null;
+    }
+
+    private Vector3 Move(Vector3 offset, float distance, float preferred, float yaw, Vector3? way)
+    {
+        Vector3 wish = world.Tick < detourUntil ? Heading.Forward(yaw + detour) : Steer(offset, distance, preferred, yaw, way);
+        walkedTicks += self.State.Action == FighterAction.None && self.State.Grounded && wish.LengthSquared() > 0.3f ? 1 : 0;
+
+        if (world.Tick % stuckTicks == 0)
         {
-            return Heading.Forward(yaw + detour);
+            // Only a bot that tried to walk all the while and got nowhere is stuck, not one that stood to strike or lay on the ground.
+            if (walkedTicks >= stuckTicks && self.State.Position.DistanceTo(lastPlace) < 0.7f)
+            {
+                detour = random.NextSingle() < 0.5f ? 1.5f : -1.5f;
+                detourUntil = world.Tick + 50 + random.Next(60);
+                Detours++;
+            }
+
+            walkedTicks = 0;
+            lastPlace = self.State.Position;
+        }
+
+        return wish;
+    }
+
+    private Vector3 Steer(Vector3 offset, float distance, float preferred, float yaw, Vector3? way)
+    {
+        if (way is { } place)
+        {
+            return Heading.Flat(place - self.State.Position).Normalized();
         }
 
         Vector3 toward = Heading.Flat(offset).Normalized();

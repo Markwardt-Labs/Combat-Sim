@@ -8,6 +8,16 @@ internal sealed class ProjectileState
     /// <summary>The number of integers a projectile takes.</summary>
     public static readonly int FieldCount = 9;
 
+    /// <summary>Reads a projectile from its integers.</summary>
+    /// <param name="values">The integers.</param>
+    /// <returns>The projectile.</returns>
+    public static ProjectileState Read(int[] values)
+    {
+        ProjectileState state = new();
+        state.Pass(new FieldStream(values, true));
+        return state;
+    }
+
     /// <summary>What it is.</summary>
     public ProjectileKind Kind { get; set; }
 
@@ -22,16 +32,6 @@ internal sealed class ProjectileState
 
     /// <summary>Its velocity at <see cref="Tick"/>.</summary>
     public Vector3 Velocity { get; set; }
-
-    /// <summary>Reads a projectile from its integers.</summary>
-    /// <param name="values">The integers.</param>
-    /// <returns>The projectile.</returns>
-    public static ProjectileState Read(int[] values)
-    {
-        ProjectileState state = new();
-        state.Pass(new FieldStream(values, true));
-        return state;
-    }
 
     /// <summary>Writes the projectile as integers, and rounds it to them.</summary>
     /// <returns>The integers.</returns>

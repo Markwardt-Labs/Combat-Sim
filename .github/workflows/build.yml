@@ -28,8 +28,42 @@ jobs:
       contents: read
     steps:
       - uses: actions/checkout@v5
+        env:
+          GIT_LFS_SKIP_SMUDGE: "1"
         with:
           persist-credentials: false
+
+      # LFS downloads count against the owner's monthly quota, so the files are kept in the Actions cache and
+      # only what it lacks is downloaded. The key names the set of files, so it changes only when an asset does.
+      - name: Identify LFS files
+        id: lfs
+        run: echo "key=lfs-$(git lfs ls-files --long | cut -d' ' -f1 | sort | sha256sum | cut -d' ' -f1)" >> "$GITHUB_OUTPUT"
+
+      - name: Restore LFS cache
+        id: lfs-cache
+        uses: actions/cache/restore@v6
+        with:
+          path: .git/lfs/objects
+          key: ${{ steps.lfs.outputs.key }}
+          restore-keys: lfs-
+
+      # Checkout keeps no credentials, so the token is handed to this one command. Pruning drops replaced files,
+      # which would otherwise pile up in the cache.
+      - name: Download LFS files
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          AUTH=$(printf 'x-access-token:%s' "$GH_TOKEN" | base64 -w0)
+          git -c "http.https://github.com/.extraheader=AUTHORIZATION: basic $AUTH" lfs pull
+          git lfs prune
+
+      # Saved now rather than when the job ends, so that a failing build does not download everything again.
+      - name: Save LFS cache
+        if: steps.lfs-cache.outputs.cache-hit != 'true'
+        uses: actions/cache/save@v6
+        with:
+          path: .git/lfs/objects
+          key: ${{ steps.lfs.outputs.key }}
 
       # A private install keeps .NET 10 the only runtime in sight: Godot rolls forward to the newest one it
       # finds, and the runner image's .NET 11 crashes it on exit, failing a run whose tests all passed.
@@ -102,8 +136,34 @@ jobs:
           exit 1
 
       - uses: actions/checkout@v5
+        env:
+          GIT_LFS_SKIP_SMUDGE: "1"
         with:
           persist-credentials: false
+
+      # LFS downloads count against the owner's monthly quota, so the files are kept in the Actions cache and
+      # only what it lacks is downloaded. The key names the set of files, so it changes only when an asset does.
+      - name: Identify LFS files
+        id: lfs
+        run: echo "key=lfs-$(git lfs ls-files --long | cut -d' ' -f1 | sort | sha256sum | cut -d' ' -f1)" >> "$GITHUB_OUTPUT"
+
+      - name: Restore LFS cache
+        id: lfs-cache
+        uses: actions/cache/restore@v6
+        with:
+          path: .git/lfs/objects
+          key: ${{ steps.lfs.outputs.key }}
+          restore-keys: lfs-
+
+      # Checkout keeps no credentials, so the token is handed to this one command. Pruning drops replaced files,
+      # which would otherwise pile up in the cache.
+      - name: Download LFS files
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          AUTH=$(printf 'x-access-token:%s' "$GH_TOKEN" | base64 -w0)
+          git -c "http.https://github.com/.extraheader=AUTHORIZATION: basic $AUTH" lfs pull
+          git lfs prune
 
       # A private install keeps .NET 10 the only runtime in sight: Godot rolls forward to the newest one it
       # finds, and the runner image's .NET 11 crashes it on exit, failing a run whose tests all passed.

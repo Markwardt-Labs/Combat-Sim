@@ -17,8 +17,12 @@ internal sealed class GameClient(ITransport transport, IPEndPoint host, IGameCon
     private readonly Queue<GameEvent> pending = new();
     private readonly List<ClientCommand> commands = [];
     private readonly Dictionary<int, RosterName> roster = [];
-    private readonly int maxStepsPerUpdate = 40;
+    private readonly int maxStepsPerUpdate = 64;
+    private readonly double stallSeconds = 0.1;
+    private readonly float fastestDrift = 16;
     private double time;
+    private double usualDelta;
+    private double staleTime;
     private double heardTime;
     private double joinTime = double.NegativeInfinity;
     private double joinDelay;
@@ -28,6 +32,8 @@ internal sealed class GameClient(ITransport transport, IPEndPoint host, IGameCon
     private uint nextCommand;
     private int lastEvent;
     private int sentTick;
+    private int arrivedTick;
+    private bool isStalled;
 
     /// <summary>The stage of the connection.</summary>
     public ClientStatus Status { get; private set; } = ClientStatus.Connecting;
@@ -69,6 +75,16 @@ internal sealed class GameClient(ITransport transport, IPEndPoint host, IGameCon
         }
 
         time += delta;
+
+        // While a frame takes far longer than usual the host runs out of input, and says so in reports that are about a wait that is over.
+        isStalled = delta > Math.Max(stallSeconds, usualDelta * 4);
+
+        if (isStalled)
+        {
+            staleTime = time;
+        }
+
+        usualDelta += (Math.Min(delta, 1) - usualDelta) * 0.1;
 
         while (Status != ClientStatus.Closed && transport.TryReceive(out Datagram datagram))
         {
@@ -172,9 +188,20 @@ internal sealed class GameClient(ITransport transport, IPEndPoint host, IGameCon
         clock.Advance(delta);
         prediction.Settle((float)delta);
 
+        // A snapshot read without delay tells the host's time well enough to see a clock that is far off.
+        if (arrivedTick > 0 && !isStalled && clock.Anchor(arrivedTick + (Stats.Ping / 1000 * SimTime.TicksPerSecond) + 1))
+        {
+            staleTime = time;
+        }
+
+        arrivedTick = 0;
+
+        // The oldest ticks of a long frame reach the host after it has played them with the input it had. They repeat that input here as well: a new one would only be corrected, and a button pressed meanwhile would be spent on a tick that is over.
+        int late = clock.Tick - prediction.Tick - clock.Stock;
+
         for (int steps = 0; prediction.Tick < clock.Tick && steps < maxStepsPerUpdate; steps++)
         {
-            prediction.Step(input.Sample());
+            prediction.Step(steps < late ? prediction.Last : input.Sample());
         }
 
         if (prediction.Tick - sentTick >= NetConfig.InputInterval)
@@ -292,6 +319,7 @@ internal sealed class GameClient(ITransport transport, IPEndPoint host, IGameCon
         }
 
         Frames.Add(frame);
+        arrivedTick = frame.Tick;
         Timeline.Arrive(frame.Tick, time);
         Stats.Snapshot(frame.Tick);
         commands.RemoveAll(command => command.Id <= snapshot.CommandAck);
@@ -314,7 +342,7 @@ internal sealed class GameClient(ITransport transport, IPEndPoint host, IGameCon
 
         if (frame.Entities.TryGetValue(FighterId, out EntityRecord? own) && own.Type == EntityType.Fighter)
         {
-            Correct(frame, own, snapshot.InputLead);
+            Correct(frame, own, snapshot);
         }
     }
 
@@ -334,15 +362,21 @@ internal sealed class GameClient(ITransport transport, IPEndPoint host, IGameCon
         }
     }
 
-    private void Correct(WorldFrame frame, EntityRecord own, int inputLead)
+    private void Correct(WorldFrame frame, EntityRecord own, Snapshot snapshot)
     {
         List<BodyInfo> bodies = [];
+        WorldFrame before = Frames.Around(frame.Tick - 0.5).From;
+        float seconds = (frame.Tick - before.Tick) * SimTime.Delta;
 
         foreach ((int id, EntityRecord record) in frame.Entities)
         {
             if (id != FighterId && record.Type == EntityType.Fighter && FighterState.Read(record.Values) is { IsAlive: true } other)
             {
-                bodies.Add(BodyInfo.Of(other, content));
+                // How far it really came since the frame before says more than its velocity, which someone who pushes against a wall keeps.
+                Vector3 drift = seconds > 0 && seconds < 0.2f && before.Entities.TryGetValue(id, out EntityRecord? earlier) && earlier.Type == EntityType.Fighter
+                    ? Heading.Flat(other.Position - FighterState.Read(earlier.Values).Position) / seconds
+                    : Vector3.Zero;
+                bodies.Add(BodyInfo.Of(other, content) with { Drift = drift.Length() < fastestDrift ? drift : Vector3.Zero });
             }
         }
 
@@ -350,10 +384,11 @@ internal sealed class GameClient(ITransport transport, IPEndPoint host, IGameCon
         {
             Prediction = new ClientPrediction(new FighterMotor(content, Arena!));
             clock.Reset(frame.Tick + (int)(joinDelay * SimTime.TicksPerSecond) + 4);
+            staleTime = time;
         }
-        else
+        else if (snapshot.ClockEcho >= (uint)(staleTime * 1000))
         {
-            clock.Steer(inputLead);
+            clock.Steer(snapshot.InputLead);
         }
 
         Prediction.Reconcile(frame.Tick, own.Values, bodies);

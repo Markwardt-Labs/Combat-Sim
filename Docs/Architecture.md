@@ -30,6 +30,16 @@ Protobuf carries it all. Its variable length integers make small differences one
 
 Every attack is a record of ticks: when it can hit, how it moves the fighter, what may interrupt it, what follows. Combos, riposte, launchers and skills are links between such records. The animation reads the same record, so that a swing always matches its hit. A script per move was rejected since it could not be predicted and tested in one way.
 
-## Placeholder art from code
+## Looks are data, and the art is made by scripts
 
-Fighters, weapons, the map and all sounds are built from primitives and synthesized waves at start. Nothing has to be licensed, and replacing them touches only `Source/Presentation/` and `Source/Audio/`.
+A model is bare geometry whose surfaces only name a material, and the materials are described in a few JSON files and built at start. One description then serves every model that wears it, a look is tuned without opening a model, and wetness, moss and wind come from a handful of shared shaders instead of being painted into each asset. Carrying materials inside the models was rejected because every exporter writes them differently and none of them knows of rain.
+
+The models themselves, the bodies and most textures are written by scripts from free sources (CC0 scans, texture sets and a parametric human) rather than bought or drawn by hand, so that a whole kind of asset can be changed in one place and made again. The cost is that nothing is sculpted, which bounds how fine a single object gets.
+
+## Clips for the body, ticks for the blade
+
+The bodies are moved by motion clips retargeted onto one shared skeleton, but a strike is not played from a clip: its swing is laid over the body from the ticks of the move, the same record the host decides hits by, so that the weapon is in the target when the hit counts, whatever the timing in the content. Playing whole attack clips was rejected because their timing would then be a second truth beside the move data.
+
+## Sounds from code
+
+All sounds are synthesized waves made at start, so that nothing has to be licensed. Replacing them touches only `Source/Audio/`.

@@ -53,3 +53,7 @@ data_*/
 .liveai-temp/
 .liveai-session/
 .liveai-cache/
+
+# What the asset scripts download and write while they run
+Scripts/Support/Data/
+__pycache__/

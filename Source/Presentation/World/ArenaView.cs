@@ -1,296 +1,358 @@
 namespace Markwardt.CombatSim;
 
-/// <summary>Shows the map: ground, sky, light and scenery out of simple shapes.</summary>
+/// <summary>
+/// Shows an arena: the weather, the ground, and a model for everything that stands on it. Only the weather is there at once. The
+/// ground is worked out on another thread and the rest is put up over the frames after that, a part in each, so that no frame takes
+/// long: a client that stalls for seconds stops talking to its host, which then drops it.
+/// </summary>
 internal sealed partial class ArenaView : Node3D
 {
-    private readonly Arena arena;
-    private readonly ModelKit kit;
-
-    /// <summary>Builds the picture of a map.</summary>
-    /// <param name="arena">The map.</param>
-    /// <param name="kit">The shapes.</param>
-    public ArenaView(Arena arena, ModelKit kit)
+    /// <summary>Builds the picture of an arena.</summary>
+    /// <param name="arena">The arena to show.</param>
+    /// <param name="assets">Where models and materials come from.</param>
+    /// <param name="quality">How much the picture may cost.</param>
+    public ArenaView(Arena arena, IAssetLibrary assets, GraphicsQuality quality)
     {
         this.arena = arena;
-        this.kit = kit;
-        AddLight();
-        AddGround();
-
-        foreach (Prop prop in arena.Props)
+        this.assets = assets;
+        this.quality = quality;
+        atmosphere = new Atmosphere(assets, quality);
+        AddChild(atmosphere);
+        painter = new GroundPainter(arena);
+        shape = new TerrainShape(arena);
+        ground = Task.Run(() =>
         {
-            AddProp(prop);
-        }
-
-        AddLintels();
-    }
-
-    private void AddLight()
-    {
-        AddChild(new DirectionalLight3D
-        {
-            RotationDegrees = new Vector3(-42, -35, 0),
-            LightColor = new Color(1, 0.92f, 0.78f),
-            LightEnergy = 1.25f,
-            ShadowEnabled = true,
-            DirectionalShadowMaxDistance = 90
-        });
-        AddChild(new WorldEnvironment
-        {
-            Environment = new Godot.Environment
-            {
-                BackgroundMode = Godot.Environment.BGMode.Sky,
-                Sky = new Sky
-                {
-                    SkyMaterial = new ProceduralSkyMaterial
-                    {
-                        SkyTopColor = new Color(0.22f, 0.36f, 0.6f),
-                        SkyHorizonColor = new Color(0.86f, 0.72f, 0.6f),
-                        GroundHorizonColor = new Color(0.7f, 0.6f, 0.52f),
-                        GroundBottomColor = new Color(0.25f, 0.22f, 0.2f)
-                    }
-                },
-                AmbientLightSource = Godot.Environment.AmbientSource.Sky,
-                AmbientLightEnergy = 0.8f,
-                TonemapMode = Godot.Environment.ToneMapper.Filmic,
-                GlowEnabled = true,
-                GlowIntensity = 0.6f,
-                FogEnabled = true,
-                FogLightColor = new Color(0.78f, 0.7f, 0.64f),
-                FogDensity = 0.0035f,
-                FogSkyAffect = 0.2f
-            }
+            painter.Paint();
+            return shape.Build();
         });
     }
 
-    private void AddGround()
+    private readonly Arena arena;
+    private readonly IAssetLibrary assets;
+    private readonly GraphicsQuality quality;
+    private readonly Atmosphere atmosphere;
+    private readonly GroundPainter painter;
+    private readonly TerrainShape shape;
+    private readonly Queue<Action> steps = new();
+    private Task<TerrainSurface>? ground;
+
+    // Where the models of the gate and of the hall carry what hangs from them, as their scripts measured it.
+    private readonly Vector3[] gateStreamers = [new(-1.75f, 3.02f, 0.33f), new(-0.6f, 2.89f, 0.35f), new(0.6f, 2.89f, 0.35f), new(1.75f, 3.02f, 0.33f)];
+    private readonly Vector3[] hallStreamers = [new(-5, 2.77f, 2.6f), new(-5, 2.58f, 0.9f), new(-5, 2.58f, -0.9f), new(-5, 2.77f, -2.6f)];
+    private readonly Vector3[] hallTassels = [new(-5, 2.67f, 1.75f), new(-5, 2.55f, 0), new(-5, 2.67f, -1.75f)];
+    private readonly Vector3[] hallLanterns =
+    [
+        new(-5.6f, 4.81f, 1.25f), new(-5.6f, 4.81f, -1.25f), new(-5.6f, 4.81f, 3.75f), new(-5.6f, 4.81f, -3.75f),
+        new(-7.05f, 5.36f, 7.05f), new(-7.05f, 5.36f, -7.05f), new(7.05f, 5.36f, 7.05f), new(7.05f, 5.36f, -7.05f)
+    ];
+
+    /// <summary>Whether everything stands.</summary>
+    public bool IsReady => ground is null && steps.Count == 0;
+
+    /// <inheritdoc />
+    public override void _Process(double delta)
     {
-        int cells = 150;
-        float size = 1.4f;
-        SurfaceTool surface = new();
-        surface.Begin(Mesh.PrimitiveType.Triangles);
-
-        for (int row = 0; row <= cells; row++)
+        if (ground is { IsCompleted: true } done)
         {
-            for (int column = 0; column <= cells; column++)
-            {
-                float x = (column - (cells / 2)) * size;
-                float z = (row - (cells / 2)) * size;
-                surface.SetColor(GroundColor(x, z));
-                surface.AddVertex(new Vector3(x, arena.TerrainHeight(x, z), z));
-            }
+            ground = null;
+            Raise(done.Result.ToArrays(), painter.Picture());
         }
-
-        for (int row = 0; row < cells; row++)
+        else if (steps.TryDequeue(out Action? step))
         {
-            for (int column = 0; column < cells; column++)
-            {
-                int corner = (row * (cells + 1)) + column;
+            step();
+        }
+    }
 
-                foreach (int index in (int[])[corner, corner + 1, corner + cells + 1, corner + 1, corner + cells + 2, corner + cells + 1])
+    // Lays the ground and lines up everything that goes onto it.
+    private void Raise(Godot.Collections.Array surface, Image cover)
+    {
+        AddChild(new TerrainView(surface, cover, assets));
+        foreach (Prop[] part in arena.Props.Chunk(24))
+        {
+            steps.Enqueue(() =>
+            {
+                foreach (Prop prop in part)
                 {
-                    surface.AddIndex(index);
+                    AddProp(prop);
                 }
-            }
+            });
         }
 
-        surface.GenerateNormals();
-        AddChild(new MeshInstance3D
+        steps.Enqueue(AddGates);
+        steps.Enqueue(AddShrine);
+        steps.Enqueue(() =>
         {
-            Mesh = surface.Commit(),
-            MaterialOverride = new StandardMaterial3D { VertexColorUseAsAlbedo = true, VertexColorIsSrgb = true, Roughness = 1 }
+            foreach (Decor piece in arena.Decor)
+            {
+                AddDecor(piece);
+            }
         });
+        Vegetation vegetation = new(arena, assets, painter, shape, quality);
+        AddChild(vegetation);
+        foreach (Action step in vegetation.Steps)
+        {
+            steps.Enqueue(step);
+        }
     }
 
-    private Color GroundColor(float x, float z)
-    {
-        float distance = MathF.Sqrt((x * x) + (z * z));
-        float speckle = MathF.Abs(MathF.Sin((x * 12.9f) + (z * 78.2f)) * 43758.5f % 1) * 0.06f;
-        Color west = new(0.33f, 0.43f, 0.22f);
-        Color east = new(0.42f, 0.5f, 0.26f);
-        Color grass = west.Lerp(east, Math.Clamp((x / 60) + 0.5f, 0, 1));
-        Color stone = new(0.55f, 0.52f, 0.47f);
-        Color rim = new(0.45f, 0.42f, 0.4f);
-        Color color = distance < 15 ? stone.Lerp(grass, Math.Clamp((distance - 12) / 3, 0, 1)) : grass.Lerp(rim, Math.Clamp((distance - Arena.Radius + 6) / 10, 0, 1));
-        return color.Lightened(speckle);
-    }
+    /// <summary>Keeps the weather around the one who looks.</summary>
+    /// <param name="eye">Where the camera is.</param>
+    /// <param name="delta">The seconds since the last frame.</param>
+    public void Follow(Vector3 eye, float delta)
+        => atmosphere.Follow(eye, delta);
 
     private void AddProp(Prop prop)
     {
-        Node3D place = new() { Position = prop.Position, Rotation = new Vector3(0, prop.Yaw, 0) };
-        AddChild(place);
-        Vector3 size = new(prop.HalfWidth * 2, prop.Height, prop.HalfDepth * 2);
-        Vector3 middle = new(0, prop.Height / 2, 0);
-        Color stone = new(0.58f, 0.57f, 0.55f);
-
+        bool isDeep = prop.HalfDepth > prop.HalfWidth;
+        float quarter = isDeep ? MathF.PI / 2 : 0;
         switch (prop.Kind)
         {
+            case PropKind.CastleWall when MathF.Max(prop.HalfWidth, prop.HalfDepth) > 6:
+                Place("West/CastleWallLong", prop, 5, prop.Yaw + quarter);
+                break;
             case PropKind.CastleWall:
-                kit.Box(place, size, middle, kit.Material(stone));
-                AddBattlements(place, prop);
+                // The short walls flank the gate, and the finished end of their model is its +X end.
+                Place("West/CastleWallShort", prop, 5, prop.Position.Z > ArenaBuilder.Castle.Z ? MathF.PI / 2 : -MathF.PI / 2);
                 break;
-
             case PropKind.CastleTower:
-                kit.Cylinder(place, prop.HalfWidth, prop.HalfWidth * 0.95f, prop.Height, middle, kit.Material(stone.Darkened(0.08f)), default, 20);
-                kit.Cylinder(place, prop.HalfWidth * 1.15f, prop.HalfWidth * 1.15f, 0.8f, new Vector3(0, prop.Height, 0), kit.Material(stone), default, 20);
-                kit.Cylinder(place, prop.HalfWidth * 1.2f, 0, 3, new Vector3(0, prop.Height + 1.9f, 0), kit.Material(new Color(0.25f, 0.32f, 0.5f)), default, 20);
+                Vector3 inward = ArenaBuilder.Castle - prop.Position;
+                bool isRuined = prop.Position.X < ArenaBuilder.Castle.X && prop.Position.Z < ArenaBuilder.Castle.Z;
+                Place(isRuined ? "West/CastleTowerRuined" : "West/CastleTower", prop, 9, MathF.Atan2(inward.X, inward.Z));
                 break;
-
-            case PropKind.StonePlatform:
-                kit.Box(place, size, middle, kit.Material(stone.Lightened(0.1f)));
+            case PropKind.StonePlatform when prop.HalfWidth > 4:
+                Place("West/KeepPlatform", prop, 1.4f, 0);
+                Place("West/KeepSteps", prop, 1.4f, 0, new Vector3(prop.HalfWidth, 0, 0));
                 break;
-
+            case PropKind.StonePlatform when prop.HalfWidth > 2:
+                Place("East/GardenDeck", prop, 0.45f, 0);
+                break;
             case PropKind.Pillar:
-                kit.Cylinder(place, prop.HalfWidth, prop.HalfWidth * 0.88f, prop.Height, middle, kit.Material(stone.Lightened(0.15f)));
-                kit.Box(place, new Vector3(prop.HalfWidth * 2.3f, 0.3f, prop.HalfWidth * 2.3f), new Vector3(0, 0.3f, 0), kit.Material(stone));
+                float tall = prop.Height - 0.2f;
+                Place(tall < 1.6f ? "West/PillarStump" : tall < 2.6f ? "West/PillarMid" : "West/PillarTall", prop, tall, prop.Position.X * 1.7f, default, tall < 2.6f ? 1 : tall / 3.5f);
                 break;
-
             case PropKind.Cottage:
-                kit.Box(place, size, middle, kit.Material(new Color(0.86f, 0.8f, 0.68f)));
-                AddBeams(place, prop);
-                AddRoof(place, prop, new Color(0.52f, 0.3f, 0.18f), 2.2f, 0.4f);
+                Place(MathF.Abs(prop.HalfWidth - prop.HalfDepth) < 0.1f ? "West/CottageB" : "West/CottageA", prop, 4, prop.Yaw + (prop.HalfWidth > prop.HalfDepth ? MathF.PI / 2 : 0));
                 break;
-
             case PropKind.Crate:
-                kit.Box(place, size, middle, kit.Material(new Color(0.55f, 0.38f, 0.2f)));
-                kit.Box(place, size * new Vector3(1.04f, 0.1f, 1.04f), new Vector3(0, prop.Height - 0.1f, 0), kit.Material(new Color(0.36f, 0.24f, 0.13f)));
+                Place("West/Crate", prop, prop.HalfWidth * 2, prop.Yaw, default, prop.HalfWidth / 0.6f);
                 break;
-
-            case PropKind.Oak or PropKind.CherryTree:
-                AddTree(place, prop);
-                break;
-
-            case PropKind.Rock:
-                kit.Ball(place, 1, new Vector3(0, prop.Height * 0.45f, 0), kit.Material(stone.Darkened(0.15f)), new Vector3(prop.HalfWidth * 1.05f, prop.Height * 0.6f, prop.HalfWidth * 1.05f));
-                break;
-
-            case PropKind.ToriiPost:
-                kit.Cylinder(place, prop.HalfWidth, prop.HalfWidth * 0.85f, prop.Height, middle, kit.Material(new Color(0.78f, 0.2f, 0.12f)));
-                kit.Cylinder(place, prop.HalfWidth * 1.3f, prop.HalfWidth * 1.3f, 0.5f, new Vector3(0, 0.3f, 0), kit.Material(new Color(0.15f, 0.14f, 0.14f)));
-                break;
-
-            case PropKind.ShrinePlatform:
-                kit.Box(place, size, middle, kit.Material(new Color(0.5f, 0.36f, 0.24f)));
-                kit.Box(place, new Vector3(size.X * 1.02f, 0.12f, size.Z * 1.02f), new Vector3(0, prop.Height - 0.055f, 0), kit.Material(new Color(0.68f, 0.52f, 0.36f)));
-                break;
-
-            case PropKind.ShrineColumn:
-                kit.Cylinder(place, prop.HalfWidth, prop.HalfWidth, prop.Height, middle, kit.Material(new Color(0.72f, 0.16f, 0.1f)));
-                break;
-
             case PropKind.Lantern:
-                kit.Cylinder(place, prop.HalfWidth * 0.5f, prop.HalfWidth * 0.45f, prop.Height * 0.7f, new Vector3(0, prop.Height * 0.35f, 0), kit.Material(stone));
-                kit.Box(place, new Vector3(0.5f, 0.35f, 0.5f), new Vector3(0, prop.Height * 0.8f, 0), kit.Material(new Color(1, 0.75f, 0.35f), 1.6f));
-                kit.Cylinder(place, 0.5f, 0.05f, 0.3f, new Vector3(0, prop.Height, 0), kit.Material(stone), new Vector3(0, 45, 0), 4);
+                Place("East/StoneLantern", prop, 1.5f, prop.Position.Z * 0.9f);
+                AddGlow(new Vector3(prop.Position.X, prop.Top - 0.32f, prop.Position.Z), 2.4f, 7.5f);
                 break;
-
-            case PropKind.Bamboo:
-                AddBamboo(place, prop);
+            case PropKind.Barrel:
+                Place("West/Barrel", prop, 1.1f, prop.Position.X * 2.3f);
                 break;
-
+            case PropKind.Brazier:
+                Place("West/Brazier", prop, 1, prop.Position.Z * 1.3f);
+                AddFire(new Vector3(prop.Position.X, prop.Top - 0.1f, prop.Position.Z), 1);
+                break;
+            case PropKind.Well:
+                Place("West/Well", prop, 1, 0.3f);
+                break;
+            case PropKind.Cart:
+                Place("West/Cart", prop, 1, prop.Yaw);
+                break;
+            case PropKind.Fence:
+                Place("West/Fence", prop, 1.05f, prop.Yaw);
+                break;
+            case PropKind.WeaponRack:
+                Place("West/WeaponRack", prop, 1.5f, prop.Yaw);
+                break;
+            case PropKind.Sacks:
+                Place("West/Sacks", prop, 0.55f, prop.Yaw);
+                break;
+            case PropKind.OfferingBox:
+                Place("East/OfferingBox", prop, 0.61f, prop.Yaw);
+                break;
+            case PropKind.WaterBasin:
+                Place("East/WaterBasin", prop, 1, prop.Yaw);
+                break;
+            case PropKind.Hokora:
+                Place("East/Hokora", prop, 1.65f, prop.Yaw);
+                break;
+            case PropKind.Jizo:
+                Place("East/Jizo", prop, 0.84f, prop.Yaw);
+                break;
+            case PropKind.IncenseBurner:
+                Place("East/IncenseBurner", prop, 1.1f, 0);
+                break;
+            case PropKind.BambooFence:
+                Place("East/BambooFence", prop, 1.05f, prop.Yaw);
+                break;
             case PropKind.GardenWall:
-                kit.Box(place, size, middle, kit.Material(new Color(0.93f, 0.91f, 0.86f)));
-                AddRoof(place, prop, new Color(0.2f, 0.22f, 0.26f), 0.45f, 0.35f);
+                float length = MathF.Max(prop.HalfWidth, prop.HalfDepth) * 2;
+                Place(length > 15 ? "East/GardenWall18" : length > 10 ? "East/GardenWall12" : "East/GardenWall9", prop, 2.6f, prop.Yaw + quarter);
+                break;
+            case PropKind.ShrinePlatform when prop.HalfWidth > 4:
+                Place("East/ShrinePlatform", prop, 1.3f, 0);
+                Place("East/ShrineSteps", prop, 1.3f, 0, new Vector3(-prop.HalfWidth, 0, 0));
+                break;
+            case PropKind.StonePlatform or PropKind.ShrinePlatform or PropKind.ToriiPost or PropKind.ShrineColumn:
+            case PropKind.Oak or PropKind.Cedar or PropKind.CherryTree or PropKind.Bamboo or PropKind.Rock:
+                break;
+            default:
+                StandIn(prop);
                 break;
         }
     }
 
-    private void AddBattlements(Node3D place, Prop prop)
+    // A model stands with its origin where the ground was when it was made: the top of its prop less the height the model was made for.
+    private void Place(string model, Prop prop, float made, float yaw, Vector3 shift = default, float scale = 1)
     {
-        bool isWide = prop.HalfWidth > prop.HalfDepth;
-        float half = MathF.Max(prop.HalfWidth, prop.HalfDepth);
-
-        for (float along = -half + 0.6f; along < half; along += 1.7f)
+        if (!assets.HasModel(model))
         {
-            Vector3 spot = isWide ? new Vector3(along, prop.Height + 0.35f, 0) : new Vector3(0, prop.Height + 0.35f, along);
-            kit.Box(place, new Vector3(isWide ? 0.9f : prop.HalfWidth * 2, 0.7f, isWide ? prop.HalfDepth * 2 : 0.9f), spot, kit.Material(new Color(0.5f, 0.49f, 0.47f)));
+            StandIn(prop);
+            return;
+        }
+
+        MeshInstance3D instance = assets.Model(model);
+        Basis turn = new(Vector3.Up, yaw);
+        instance.Transform = new Transform3D(turn.Scaled(Vector3.One * scale), new Vector3(prop.Position.X, prop.Top - (made * scale), prop.Position.Z) + (turn * shift));
+        instance.SetInstanceShaderParameter("ground", arena.TerrainHeight(prop.Position.X, prop.Position.Z));
+        AddChild(instance);
+    }
+
+    // What is only there to be seen has no prop to stand in for it, so a missing model simply leaves it out.
+    private void AddDecor(Decor piece)
+    {
+        Basis turn = new(Vector3.Up, piece.Yaw);
+        switch (piece.Kind)
+        {
+            case DecorKind.WallTorch:
+                Put("West/WallTorch", piece.Position, turn);
+                AddFire(piece.Position + (turn * new Vector3(0, 0.357f, 0.385f)), 0.4f);
+                break;
+            case DecorKind.Banner:
+                Put("West/BannerPole", piece.Position, turn);
+                Put("West/BannerCloth", piece.Position + (turn * new Vector3(0, 0.376f, 1.978f)), turn);
+                break;
+            case DecorKind.Rubble:
+                Put("West/Rubble", piece.Position, turn);
+                break;
+            case DecorKind.SteppingStones:
+                Put("East/SteppingStones", piece.Position, turn);
+                break;
+            case DecorKind.Nobori:
+                Put("East/Nobori", piece.Position, turn);
+                Put("East/NoboriCloth", piece.Position + (turn * new Vector3(0.4f, 4.03f, 0.025f)), turn);
+                break;
+            default:
+                HangLantern(piece.Position);
+                break;
         }
     }
 
-    private void AddBeams(Node3D place, Prop prop)
+    private void Put(string model, Vector3 position, Basis turn)
     {
-        Material beam = kit.Material(new Color(0.32f, 0.2f, 0.12f));
-
-        foreach (float height in (float[])[0.6f, prop.Height * 0.55f, prop.Height - 0.1f])
+        if (!assets.HasModel(model))
         {
-            kit.Box(place, new Vector3((prop.HalfWidth * 2) + 0.12f, 0.2f, (prop.HalfDepth * 2) + 0.12f), new Vector3(0, height, 0), beam);
+            return;
         }
 
-        kit.Box(place, new Vector3(1, 2, 0.1f), new Vector3(0, prop.Height - 2.6f, -prop.HalfDepth - 0.06f), beam);
+        MeshInstance3D instance = assets.Model(model);
+        instance.Transform = new Transform3D(turn, position);
+        instance.SetInstanceShaderParameter("ground", arena.TerrainHeight(position.X, position.Z));
+        AddChild(instance);
     }
 
-    private void AddRoof(Node3D place, Prop prop, Color color, float height, float overhang)
+    private void HangLantern(Vector3 position)
     {
-        MeshInstance3D roof = new()
-        {
-            Mesh = new PrismMesh { Size = new Vector3((prop.HalfWidth + overhang) * 2, height, (prop.HalfDepth + overhang) * 2) },
-            MaterialOverride = kit.Material(color),
-            Position = new Vector3(0, prop.Height + (height / 2), 0)
-        };
-
-        // The ridge follows the longer side.
-        if (prop.HalfWidth > prop.HalfDepth)
-        {
-            ((PrismMesh)roof.Mesh).Size = new Vector3((prop.HalfDepth + overhang) * 2, height, (prop.HalfWidth + overhang) * 2);
-            roof.RotationDegrees = new Vector3(0, 90, 0);
-        }
-
-        place.AddChild(roof);
+        Put("East/PaperLantern", position, Basis.Identity);
+        AddGlow(position + new Vector3(0, -0.42f, 0), 1.2f, 5);
     }
 
-    private void AddTree(Node3D place, Prop prop)
+    private void AddFire(Vector3 position, float size)
+        => AddChild(new Fire(assets, size, quality) { Position = position });
+
+    private void AddGlow(Vector3 position, float energy, float range)
+        => AddChild(new OmniLight3D
+        {
+            Position = position,
+            LightColor = new Color(1, 0.7f, 0.4f),
+            LightEnergy = energy,
+            OmniRange = range,
+            OmniAttenuation = 1.5f,
+            LightVolumetricFogEnergy = 2.5f,
+            DistanceFadeEnabled = true,
+            DistanceFadeBegin = 55,
+            DistanceFadeLength = 15
+        });
+
+    private void StandIn(Prop prop)
     {
-        bool isCherry = prop.Kind == PropKind.CherryTree;
-        Color leaves = isCherry ? new Color(0.96f, 0.68f, 0.78f) : new Color(0.24f, 0.42f, 0.18f);
-        Material crown = kit.Material(leaves);
-        float height = prop.Height;
-        kit.Cylinder(place, prop.HalfWidth, prop.HalfWidth * 0.6f, height * 0.75f, new Vector3(0, height * 0.37f, 0), kit.Material(new Color(0.35f, 0.25f, 0.18f)));
-        kit.Ball(place, height * 0.3f, new Vector3(0, height * 0.88f, 0), crown, new Vector3(1.15f, 0.8f, 1.15f));
-        kit.Ball(place, height * 0.22f, new Vector3(height * 0.22f, height * 0.75f, 0.2f), crown);
-        kit.Ball(place, height * 0.2f, new Vector3(-height * 0.2f, height * 0.72f, height * 0.12f), crown);
+        Mesh mesh = prop.IsRound
+            ? new CylinderMesh { TopRadius = prop.HalfWidth * 0.8f, BottomRadius = prop.HalfWidth, Height = prop.Height, RadialSegments = 12 }
+            : new BoxMesh { Size = new Vector3(prop.HalfWidth * 2, prop.Height, prop.HalfDepth * 2) };
+        MeshInstance3D instance = new() { Mesh = mesh, MaterialOverride = assets.Material("StoneBlocks"), Position = prop.Position + new Vector3(0, prop.Height / 2, 0), Rotation = new Vector3(0, prop.Yaw, 0) };
+        instance.SetInstanceShaderParameter("ground", arena.TerrainHeight(prop.Position.X, prop.Position.Z));
+        AddChild(instance);
     }
 
-    private void AddBamboo(Node3D place, Prop prop)
-    {
-        Material stalk = kit.Material(new Color(0.45f, 0.62f, 0.26f));
-        Material leaf = kit.Material(new Color(0.36f, 0.56f, 0.22f));
-
-        for (int index = 0; index < 6; index++)
-        {
-            Vector3 foot = Heading.Forward(index * 2.4f) * (prop.HalfWidth * (0.3f + (0.12f * index)));
-            float height = prop.Height * (0.8f + (0.07f * index));
-            kit.Cylinder(place, 0.07f, 0.05f, height, foot + new Vector3(0, height / 2, 0), stalk, new Vector3(index - 3, 0, (index % 3) - 1), 7);
-            kit.Ball(place, 0.55f, foot + new Vector3(0, height * 0.92f, 0), leaf, new Vector3(1, 1.3f, 1));
-        }
-    }
-
-    // Crossbeams of the gates and the shrine roof are out of reach, so they exist only in the picture.
-    private void AddLintels()
+    // A gate is one model for its two posts, so the posts are shown in pairs.
+    private void AddGates()
     {
         Prop[] posts = [.. arena.Props.Where(prop => prop.Kind == PropKind.ToriiPost)];
-        Material red = kit.Material(new Color(0.78f, 0.2f, 0.12f));
-        Material black = kit.Material(new Color(0.15f, 0.14f, 0.14f));
-
         for (int index = 0; index + 1 < posts.Length; index += 2)
         {
+            if (!assets.HasModel("East/Torii"))
+            {
+                StandIn(posts[index]);
+                StandIn(posts[index + 1]);
+                continue;
+            }
+
+            Vector3 across = posts[index + 1].Position - posts[index].Position;
             Vector3 middle = (posts[index].Position + posts[index + 1].Position) / 2;
-            float top = MathF.Min(posts[index].Top, posts[index + 1].Top);
-            kit.Box(this, new Vector3(0.4f, 0.35f, 7.2f), new Vector3(middle.X, top + 0.05f, middle.Z), red);
-            kit.Box(this, new Vector3(0.55f, 0.18f, 7.8f), new Vector3(middle.X, top + 0.3f, middle.Z), black);
-            kit.Box(this, new Vector3(0.28f, 0.28f, 5.8f), new Vector3(middle.X, top - 0.9f, middle.Z), red);
+            MeshInstance3D gate = assets.Model("East/Torii");
+            gate.Transform = new Transform3D(new Basis(Vector3.Up, MathF.Atan2(-across.Z, across.X)), new Vector3(middle.X, MathF.Min(posts[index].Top, posts[index + 1].Top) - 4.6f, middle.Z));
+            gate.SetInstanceShaderParameter("ground", arena.TerrainHeight(middle.X, middle.Z));
+            AddChild(gate);
+
+            foreach (Vector3 spot in gateStreamers)
+            {
+                Put("East/Shide", gate.Transform * spot, gate.Basis);
+            }
         }
+    }
 
+    // The hall of the shrine is one model for its four columns.
+    private void AddShrine()
+    {
         Prop[] columns = [.. arena.Props.Where(prop => prop.Kind == PropKind.ShrineColumn)];
-
         if (columns.Length == 0)
         {
             return;
         }
 
+        if (!assets.HasModel("East/ShrinePavilion"))
+        {
+            foreach (Prop column in columns)
+            {
+                StandIn(column);
+            }
+
+            return;
+        }
+
         Vector3 center = columns.Aggregate(Vector3.Zero, (sum, column) => sum + column.Position) / columns.Length;
-        float eaves = columns[0].Top;
-        Material tiles = kit.Material(new Color(0.18f, 0.24f, 0.28f));
-        kit.Box(this, new Vector3(11, 0.4f, 11), new Vector3(center.X, eaves + 0.1f, center.Z), red);
-        kit.Cylinder(this, 10.8f, 3.4f, 2.6f, new Vector3(center.X, eaves + 1.6f, center.Z), tiles, new Vector3(0, 45, 0), 4);
-        kit.Cylinder(this, 4.4f, 0.4f, 2.2f, new Vector3(center.X, eaves + 4, center.Z), tiles, new Vector3(0, 45, 0), 4);
+        MeshInstance3D hall = assets.Model("East/ShrinePavilion");
+        hall.Position = center;
+        AddChild(hall);
+
+        foreach (Vector3 spot in hallStreamers)
+        {
+            Put("East/Shide", center + spot, new Basis(Vector3.Up, -MathF.PI / 2));
+        }
+
+        foreach (Vector3 spot in hallTassels)
+        {
+            Put("East/RopeTassel", center + spot, Basis.Identity);
+        }
+
+        foreach (Vector3 spot in hallLanterns)
+        {
+            HangLantern(center + spot);
+        }
     }
 }

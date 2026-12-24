@@ -9,6 +9,19 @@ namespace Markwardt.CombatSim;
 internal sealed partial class AutoPilot(Main main, LaunchOptions options, IGameContent content) : Node
 {
     private readonly StringName[] actions = [ActionKeys.Light, ActionKeys.Light, ActionKeys.Light, ActionKeys.Heavy, ActionKeys.Dodge, ActionKeys.Skill1, ActionKeys.Light, ActionKeys.Heavy, ActionKeys.Jump, ActionKeys.Light, ActionKeys.Grab, ActionKeys.Special, ActionKeys.Swap, ActionKeys.Block, ActionKeys.Skill2, ActionKeys.Blade, ActionKeys.Skill3, ActionKeys.Ultimate];
+    private bool hasEntered;
+
+    /// <inheritdoc />
+    public override void _Process(double delta)
+    {
+        // A scenario that lost its game would otherwise wait forever for frames of a screen that is gone.
+        if (hasEntered && main.Screen is null)
+        {
+            hasEntered = false;
+            GD.PrintErr("The game ended before the scenario did.");
+            GetTree().Quit(1);
+        }
+    }
 
     /// <inheritdoc />
     public override async void _Ready()
@@ -18,8 +31,7 @@ internal sealed partial class AutoPilot(Main main, LaunchOptions options, IGameC
         switch (options.Auto)
         {
             case "menu":
-                await Wait(0.6);
-                await Shoot("menu");
+                await ShowMenu();
                 break;
 
             case "gallery":
@@ -38,6 +50,14 @@ internal sealed partial class AutoPilot(Main main, LaunchOptions options, IGameC
                 await Fight();
                 break;
 
+            case "tour":
+                await Tour();
+                break;
+
+            case "effects":
+                await ShowEffects();
+                break;
+
             default:
                 GD.PrintErr($"There is no scenario '{options.Auto}'.");
                 break;
@@ -46,21 +66,54 @@ internal sealed partial class AutoPilot(Main main, LaunchOptions options, IGameC
         GetTree().Quit();
     }
 
-    // Every class in a row, each with one of the weapons, seen from the front and from behind.
+    // The title once the valley behind it stands, then every page behind it, and at last a notice.
+    private async Task ShowMenu()
+    {
+        if (main.GetChildren().OfType<MainMenu>().FirstOrDefault() is not { } menu)
+        {
+            GD.PrintErr("There is no menu to show.");
+            return;
+        }
+
+        for (int frame = 0; frame < 600 && !menu.IsSettled; frame++)
+        {
+            await Wait(0.05);
+        }
+
+        await Wait(0.4);
+        await Shoot("menu");
+
+        foreach (string page in menu.Pages)
+        {
+            menu.Open(page);
+            await Wait(0.7);
+            await Shoot($"menu_{page}");
+            menu.Back();
+        }
+
+        menu.Notify("The host closed the game.", "Returned to the menu");
+        await Wait(0.3);
+        await Shoot("menu_notice");
+    }
+
+    // Every weapon in the hands of one of the classes: two rows, each seen from the front and from behind.
     private async Task ShowGallery()
     {
-        (Node3D stage, Camera3D camera) = SetStage(new Vector3(0, 1.5f, -6.2f), 0);
+        (Node3D stage, Camera3D camera) = SetStage(new Vector3(0, 1.3f, -4.6f), 0);
+        camera.Fov = 50;
         ModelKit kit = new();
-        PoseBook book = new();
+        FighterArt art = new(main.Assets, main.Clips);
+        List<FighterView>[] rows = [[], []];
 
         foreach (WeaponDefinition weapon in content.Weapons)
         {
-            ClassDefinition kind = content.Classes[(int)weapon.Kind % content.Classes.Count];
+            ClassDefinition kind = content.Classes.FirstOrDefault(candidate => candidate.Weapons.Contains(weapon.Kind)) ?? content.Classes[(int)weapon.Kind % content.Classes.Count];
             int place = (int)weapon.Kind % 5;
-            FighterView view = new(kit, content, book) { };
+            FighterView view = new(kit, content, art);
             stage.AddChild(view);
+            rows[(int)weapon.Kind / 5].Add(view);
             FighterState state = new() { Class = kind.Kind, Primary = weapon.Kind, Health = 100, ActionTick = 0 };
-            Vector3 spot = new((place - 2) * 1.7f, 0, (int)weapon.Kind < 5 ? 0 : 2.2f);
+            Vector3 spot = new((place - 2) * 1.35f, 0, 0);
 
             for (int frame = 0; frame < 20; frame++)
             {
@@ -68,11 +121,22 @@ internal sealed partial class AutoPilot(Main main, LaunchOptions options, IGameC
             }
         }
 
-        await Wait(0.3);
-        await Shoot("gallery_front");
-        camera.Position = new Vector3(0, 1.9f, 8.5f);
-        camera.RotationDegrees = new Vector3(-5, 0, 0);
-        await Shoot("gallery_back");
+        for (int row = 0; row < rows.Length; row++)
+        {
+            foreach (FighterView view in rows.SelectMany(views => views))
+            {
+                view.Visible = rows[row].Contains(view);
+            }
+
+            camera.Position = new Vector3(0, 1.3f, -4.6f);
+            camera.RotationDegrees = new Vector3(-4, 180, 0);
+            await Wait(0.3);
+            await Shoot($"gallery_front{row + 1}");
+            camera.Position = new Vector3(0, 1.5f, 4.6f);
+            camera.RotationDegrees = new Vector3(-6, 0, 0);
+            await Wait(0.2);
+            await Shoot($"gallery_back{row + 1}");
+        }
     }
 
     // One weapon's moves as a film strip: rows of moves, columns of moments.
@@ -82,7 +146,7 @@ internal sealed partial class AutoPilot(Main main, LaunchOptions options, IGameC
         camera.RotationDegrees = new Vector3(-24, 180, 0);
         camera.Fov = 33;
         ModelKit kit = new();
-        PoseBook book = new();
+        FighterArt art = new(main.Assets, main.Clips);
         string[] keys = (options.Moves ?? "katana.light1,katana.light2,katana.finisher,katana.launcher,katana.light4").Split(',');
 
         for (int row = 0; row < keys.Length; row++)
@@ -92,7 +156,7 @@ internal sealed partial class AutoPilot(Main main, LaunchOptions options, IGameC
 
             for (int column = 0; column < 7; column++)
             {
-                FighterView view = new(kit, content, book);
+                FighterView view = new(kit, content, art);
                 stage.AddChild(view);
                 FighterState state = new() { Class = (ClassKind)(row % 6), Primary = weapon, Health = 100, Action = FighterAction.Move, MoveId = move.Id };
                 int first = move.Hits.Count > 0 ? move.Hits[0].Start : 14;
@@ -116,7 +180,7 @@ internal sealed partial class AutoPilot(Main main, LaunchOptions options, IGameC
         camera.RotationDegrees = new Vector3(-24, 180, 0);
         camera.Fov = 33;
         ModelKit kit = new();
-        PoseBook book = new();
+        FighterArt art = new(main.Assets, main.Clips);
         FighterAction[][] rows =
         [
             [FighterAction.Block, FighterAction.Parried, FighterAction.GuardBroken, FighterAction.Stagger, FighterAction.Swap, FighterAction.GetUp, FighterAction.Dropping],
@@ -129,7 +193,7 @@ internal sealed partial class AutoPilot(Main main, LaunchOptions options, IGameC
         {
             for (int column = 0; column < 7; column++)
             {
-                FighterView view = new(kit, content, book);
+                FighterView view = new(kit, content, art);
                 stage.AddChild(view);
                 FighterAction action = rows[row][column];
                 bool isRunning = action == FighterAction.None && column > 1;
@@ -159,7 +223,10 @@ internal sealed partial class AutoPilot(Main main, LaunchOptions options, IGameC
         }
 
         RenderingServer.ViewportSetMeasureRenderTime(GetViewport().GetViewportRid(), true);
-        await Wait(1.5);
+        await Wait(0.5);
+        await Shoot("fight_loading");
+        await Enter();
+        await Wait(1);
         Press(ActionKeys.Lock, true);
         await Wait(0.05);
         Press(ActionKeys.Lock, false);
@@ -172,6 +239,20 @@ internal sealed partial class AutoPilot(Main main, LaunchOptions options, IGameC
         for (int step = 0; step < 90 && main.Screen is not null; step++)
         {
             FaceNearest();
+
+            // A press that is to be seen as new in the next frame has to come in as an event.
+            if (step % 42 == 9)
+            {
+                Input.ParseInputEvent(new InputEventAction { Action = ActionKeys.Lock, Pressed = true });
+                await Wait(0.05);
+                Input.ParseInputEvent(new InputEventAction { Action = ActionKeys.Lock, Pressed = false });
+            }
+            else if (step % 42 is 11 or 12 or 25 or 26)
+            {
+                // A flick of the mouse to each side in turn moves the lock on.
+                Input.ParseInputEvent(new InputEventMouseMotion { ScreenRelative = new Vector2(step % 2 == 0 ? 700 : -700, 0) });
+            }
+
             StringName action = actions[step % actions.Length];
             Press(action, true);
             await Wait(action == ActionKeys.Block ? 0.4 : 0.06);
@@ -189,13 +270,155 @@ internal sealed partial class AutoPilot(Main main, LaunchOptions options, IGameC
             GD.Print($"Corrections {screen.Client.Prediction?.Corrections}, ping {screen.Client.Stats.Ping:0.0} ms, {screen.Client.Stats.DownRate:0.0} KiB/s down, {Engine.GetFramesPerSecond()} fps");
             GD.Print($"Frame {Performance.GetMonitor(Performance.Monitor.TimeProcess) * 1000:0.0} ms, drawing {RenderingServer.ViewportGetMeasuredRenderTimeCpu(GetViewport().GetViewportRid()):0.0} ms, card {RenderingServer.ViewportGetMeasuredRenderTimeGpu(GetViewport().GetViewportRid()):0.0} ms, {Performance.GetMonitor(Performance.Monitor.RenderTotalDrawCallsInFrame)} calls");
             Press(ActionKeys.Forward, false);
+            screen.Client.Chat("Well met in the rain.");
+            Input.ParseInputEvent(new InputEventKey { PhysicalKeycode = Key.Enter, Pressed = true });
+            await Wait(0.5);
+            await Shoot("fight_chat");
+            Input.ParseInputEvent(new InputEventKey { PhysicalKeycode = Key.Escape, Pressed = true });
+            await Wait(0.1);
             Input.ParseInputEvent(new InputEventKey { PhysicalKeycode = Key.Escape, Pressed = true });
             await Wait(0.3);
             await Shoot("fight_menu");
+
+            foreach (string page in screen.Menu.Pages)
+            {
+                screen.Menu.Turn(page);
+                await Wait(0.5);
+                await Shoot($"fight_menu_{page}");
+                screen.Menu.Back();
+            }
+
+            screen.Menu.AskToLeave();
+            await Wait(0.2);
+            await Shoot("fight_menu_leave");
         }
 
+        hasEntered = false;
         main.Leave("");
         await Wait(0.2);
+    }
+
+    // The landmarks of the map, each seen from a place where a player might stand.
+    private async Task Tour()
+    {
+        main.Host(options.Port ?? 0, options.Bots ?? 0, options.Seed ?? 3, options.Name ?? "Tester");
+        RenderingServer.ViewportSetMeasureRenderTime(GetViewport().GetViewportRid(), true);
+        await Enter();
+        if (main.Screen?.Client.Arena is not { } arena)
+        {
+            GD.PrintErr("The arena never arrived.");
+            return;
+        }
+
+        Camera3D camera = new() { Fov = 62, Far = 900 };
+        main.Screen.AddChild(camera);
+        camera.MakeCurrent();
+        (string Name, Vector3 Eye, Vector3 Target)[] views =
+        [
+            ("circle", new Vector3(0, 2.4f, 21), new Vector3(0, 1.6f, 0)),
+            ("avenue", new Vector3(11, 2, -2.5f), new Vector3(42, 4.5f, -4)),
+            ("shrine", new Vector3(26, 2.2f, 4), new Vector3(42, 4.5f, -4)),
+            ("hall", new Vector3(45, 3.1f, 0.5f), new Vector3(33, 3.4f, -7)),
+            ("gate", new Vector3(-17, 2.2f, 7), new Vector3(-42, 4, 4)),
+            ("bailey", new Vector3(-33, 2.6f, 13), new Vector3(-49, 3, -2)),
+            ("village", new Vector3(-17.5f, 2.2f, -24.5f), new Vector3(-31, 2.2f, -38)),
+            ("garden", new Vector3(21, 2.2f, 29), new Vector3(31, 1.8f, 39)),
+            ("woods", new Vector3(-8, 1.9f, 40), new Vector3(-20, 3, 60)),
+            ("valley", new Vector3(0, 40, 82), new Vector3(0, 0, 0))
+        ];
+        string[] wanted = options.Moves?.Split(',') ?? [];
+        foreach ((string name, Vector3 spot, Vector3 target) in views)
+        {
+            if (wanted.Length > 0 && !wanted.Contains(name))
+            {
+                continue;
+            }
+
+            bool isHigh = spot.Y > 20;
+            Vector3 eye = spot with { Y = spot.Y + (isHigh ? 0 : arena.Floor(new Vector3(spot.X, 30, spot.Z))) };
+            camera.LookAtFromPosition(eye, target with { Y = target.Y + (isHigh ? 0 : arena.TerrainHeight(target.X, target.Z)) });
+            await Wait(1.2);
+            double card = 0;
+            double drawing = 0;
+            int frames = 24;
+            for (int frame = 0; frame < frames; frame++)
+            {
+                await ToSignal(GetTree(), SceneTree.SignalName.ProcessFrame);
+                card += RenderingServer.ViewportGetMeasuredRenderTimeGpu(GetViewport().GetViewportRid()) / frames;
+                drawing += RenderingServer.ViewportGetMeasuredRenderTimeCpu(GetViewport().GetViewportRid()) / frames;
+            }
+
+            await Shoot($"tour_{name}");
+            GD.Print($"{name}: card {card:0.0} ms, drawing {drawing:0.0} ms, {Performance.GetMonitor(Performance.Monitor.RenderTotalDrawCallsInFrame)} calls, {Performance.GetMonitor(Performance.Monitor.RenderTotalPrimitivesInFrame)} primitives");
+        }
+
+        hasEntered = false;
+        main.Leave("");
+        await Wait(0.2);
+    }
+
+    // Every effect of the fight on a stage in the middle of the map, each in a picture of the frame in which it tells the most.
+    private async Task ShowEffects()
+    {
+        main.Host(options.Port ?? 0, options.Bots ?? 0, options.Seed ?? 3, options.Name ?? "Tester");
+        await Enter();
+
+        if (main.Screen is not { } screen || screen.Client.Arena is not { } arena || screen.GetChildren().OfType<EffectLayer>().FirstOrDefault() is not { } effects || screen.GetChildren().OfType<FighterLayer>().FirstOrDefault() is not { } fighters)
+        {
+            GD.PrintErr("The arena never arrived.");
+            return;
+        }
+
+        foreach (CanvasLayer layer in screen.GetChildren().OfType<CanvasLayer>())
+        {
+            layer.Visible = false;
+        }
+
+        EffectStage stage = new(effects, content, new FighterArt(main.Assets, main.Clips), arena, new BlowReader(screen.Client, content, fighters));
+        screen.AddChild(stage);
+        string[] wanted = options.Moves?.Split(',') ?? [];
+        await Wait(1.5);
+
+        foreach (string act in stage.Acts)
+        {
+            if (wanted.Length > 0 && !wanted.Contains(act))
+            {
+                continue;
+            }
+
+            foreach ((string name, double moment) in stage.Play(act))
+            {
+                // The picture is of the first frame that has reached the moment, since most of an effect is over within a few of them.
+                while (stage.Clock + GetProcessDeltaTime() < moment)
+                {
+                    await ToSignal(GetTree(), SceneTree.SignalName.ProcessFrame);
+                }
+
+                await ToSignal(RenderingServer.Singleton, RenderingServer.SignalName.FramePostDraw);
+                string path = $"{options.Out.TrimEnd('/')}/effects_{act}{name}.png";
+                GetViewport().GetTexture().GetImage().SavePng(path);
+                GD.Print($"Wrote {Godot.ProjectSettings.GlobalizePath(path)} at {stage.Clock:0.00} s for {moment:0.00} s");
+            }
+
+            await Wait(0.4);
+        }
+
+        stage.Clear();
+        GD.Print($"{Engine.GetFramesPerSecond()} fps");
+        hasEntered = false;
+        main.Leave("");
+        await Wait(0.2);
+    }
+
+    // Waits until the arena has arrived and everything in it stands.
+    private async Task Enter()
+    {
+        for (int frame = 0; frame < 600 && main.Screen?.IsReady != true; frame++)
+        {
+            await Wait(0.05);
+        }
+
+        hasEntered = main.Screen is not null;
     }
 
     // Runs after whoever is closest, as a player would.

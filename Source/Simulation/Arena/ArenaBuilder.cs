@@ -8,9 +8,48 @@ namespace Markwardt.CombatSim;
 /// <param name="seed">The seed of the map.</param>
 internal sealed class ArenaBuilder(Terrain terrain, uint seed)
 {
+    /// <summary>The middle of the ruined castle.</summary>
+    public static readonly Vector3 Castle = new(-42, 0, 4);
+
+    /// <summary>The middle of the village.</summary>
+    public static readonly Vector3 Village = new(-30, 0, -38);
+
+    /// <summary>The middle of the shrine.</summary>
+    public static readonly Vector3 Shrine = new(42, 0, -4);
+
+    /// <summary>The middle of the walled garden.</summary>
+    public static readonly Vector3 Garden = new(30, 0, 38);
+
+    /// <summary>The ways between the landmarks.</summary>
+    public static IReadOnlyList<Lane> Lanes { get; } =
+    [
+        new(Flat(Castle) + new Vector2(14, 0), new Vector2(-15, 1), 4.2f, LaneCover.Dirt),
+        new(Flat(Castle) + new Vector2(13, 0), Flat(Castle) + new Vector2(22, 0), 6, LaneCover.Cobble),
+        new(Flat(Shrine) + new Vector2(-9, 0), new Vector2(14, -1), 4.6f, LaneCover.Tiles),
+        new(Flat(Village) + new Vector2(6, 8), new Vector2(-10, -12), 3, LaneCover.Dirt),
+        new(Flat(Village) + new Vector2(-6, 3), Flat(Village) + new Vector2(7, -3), 5, LaneCover.Dirt),
+        new(Flat(Garden) + new Vector2(-8, -10), new Vector2(10, 12), 2.6f, LaneCover.Dirt),
+        new(new Vector2(0, 16), new Vector2(2, 50), 2, LaneCover.Dirt),
+        new(new Vector2(0, -16), new Vector2(-2, -52), 2, LaneCover.Dirt),
+        new(Flat(Castle) + new Vector2(-4, -16), Flat(Village) + new Vector2(0, 12), 2.6f, LaneCover.Dirt)
+    ];
+
+    /// <summary>The squares of ground that were paved or trodden bare, which nothing grows on.</summary>
+    public static IReadOnlyList<Yard> Yards { get; } =
+    [
+        new(Flat(Castle), 14.5f, 14.5f, LaneCover.Cobble),
+        new(Flat(Shrine), 10.5f, 10.5f, LaneCover.Tiles),
+        new(Flat(Garden) + new Vector2(0.5f, -2), 8.5f, 6.5f, LaneCover.Tiles),
+        new(Flat(Village), 11, 11, LaneCover.Dirt)
+    ];
+
+    private static Vector2 Flat(Vector3 spot)
+        => new(spot.X, spot.Z);
+
     private readonly List<Prop> props = [];
     private readonly List<Vector3> spawns = [];
     private readonly List<PickupSpot> pickups = [];
+    private readonly List<Decor> decor = [];
     private uint random = seed | 1;
 
     /// <summary>Where fighters enter.</summary>
@@ -19,19 +58,24 @@ internal sealed class ArenaBuilder(Terrain terrain, uint seed)
     /// <summary>Where orbs appear.</summary>
     public IReadOnlyList<PickupSpot> Pickups => pickups;
 
+    /// <summary>What was put up to be seen only, valid after <see cref="Build"/>.</summary>
+    public IReadOnlyList<Decor> Decor => decor;
+
     /// <summary>Lays everything out.</summary>
     /// <returns>The solid scenery.</returns>
     public IReadOnlyList<Prop> Build()
     {
         BuildCircle();
-        BuildCastle(new Vector3(-42, 0, 4));
-        BuildVillage(new Vector3(-30, 0, -38));
-        BuildShrine(new Vector3(42, 0, -4));
-        BuildGarden(new Vector3(30, 0, 38));
+        BuildCastle(Castle);
+        BuildVillage(Village);
+        BuildShrine(Shrine);
+        BuildGarden(Garden);
+        BuildWayside();
         PlaceSpawns();
         PlacePickups();
         Scatter(PropKind.Oak, 34, -1, 0.45f, 6);
-        Scatter(PropKind.CherryTree, 16, 1, 0.4f, 5);
+        Scatter(PropKind.Cedar, 14, 1, 0.6f, 8);
+        Scatter(PropKind.CherryTree, 10, 1, 0.4f, 5);
         Scatter(PropKind.Bamboo, 26, 1, 0.55f, 6);
         Scatter(PropKind.Rock, 26, 0, 1.1f, 1.7f);
         return props;
@@ -43,6 +87,11 @@ internal sealed class ArenaBuilder(Terrain terrain, uint seed)
         {
             float angle = (index + 0.5f) * MathF.Tau / 8;
             Round(PropKind.Pillar, Heading.Forward(angle) * 13, 0.6f, index % 3 == 0 ? 1.3f : 3.4f);
+        }
+
+        foreach ((float x, float z) in ((float, float)[])[(12.64f, 3.03f), (12.64f, -3.03f), (-12.64f, 3.03f), (-12.64f, -3.03f), (-9.19f, 9.19f), (9.19f, -9.19f)])
+        {
+            Round(PropKind.Brazier, new Vector3(x, 0, z), 0.36f, 1);
         }
     }
 
@@ -69,6 +118,34 @@ internal sealed class ArenaBuilder(Terrain terrain, uint seed)
         Round(PropKind.Pillar, center + new Vector3(4, 0, 7), 0.6f, 2);
         Box(PropKind.Crate, center + new Vector3(9, 0, -10), 0.6f, 0.6f, 1.2f, 0.3f);
         Box(PropKind.Crate, center + new Vector3(10.4f, 0, -9.2f), 0.6f, 0.6f, 1.2f, 0.9f);
+
+        foreach (float side in (float[])[-1, 1])
+        {
+            float inward = side > 0 ? MathF.PI : 0;
+            Round(PropKind.Brazier, center + new Vector3(2.2f, 0, 3.6f * side), 0.36f, 1);
+            Round(PropKind.Brazier, center + new Vector3(16.4f, 0, 4.4f * side), 0.36f, 1);
+            Box(PropKind.WeaponRack, center + new Vector3(-3, 0, 12.7f * side), 0.8f, 0.2f, 1.5f, inward);
+            Fix(DecorKind.WallTorch, center + new Vector3(13.3f, 2.3f, 5.2f * side), -MathF.PI / 2);
+            Fix(DecorKind.WallTorch, center + new Vector3(14.7f, 2.4f, 5.2f * side), MathF.PI / 2);
+            Fix(DecorKind.WallTorch, center + new Vector3(-7, 2.3f, 13.3f * side), inward);
+            Fix(DecorKind.WallTorch, center + new Vector3(7.5f, 2.3f, 13.3f * side), inward);
+            Fix(DecorKind.Banner, center + new Vector3(14.7f, 4.4f, 7 * side), MathF.PI / 2);
+            Fix(DecorKind.Banner, center + new Vector3(-13.3f, 4.4f, 7.5f * side), MathF.PI / 2);
+            Fix(DecorKind.Rubble, center + new Vector3(5.3f, 0, 12.3f * side), 0.4f * side);
+            Fix(DecorKind.Rubble, center + new Vector3(5.3f, 0, 15.7f * side), 1.9f * side);
+        }
+
+        Fix(DecorKind.Rubble, center + new Vector3(-12.3f, 0, -5.3f), 2.2f);
+        Fix(DecorKind.Rubble, center + new Vector3(-15.7f, 0, -5.3f), 0.7f);
+        Fix(DecorKind.Rubble, center + new Vector3(-11.2f, 0, -10.8f), 0.9f);
+
+        foreach ((float x, float z) in ((float, float)[])[(7.6f, -11.4f), (11.9f, -10.6f), (1.4f, 12.3f), (2.5f, 12.5f), (2, 11.4f)])
+        {
+            Round(PropKind.Barrel, center + new Vector3(x, 0, z), 0.42f, 1.1f);
+        }
+
+        Box(PropKind.Sacks, center + new Vector3(0.1f, 0, 12.4f), 0.5f, 0.42f, 0.55f, 0.2f);
+        Box(PropKind.Cart, center + new Vector3(10, 0, 9.5f), 1.15f, 0.65f, 1, 0.7f);
     }
 
     private void BuildVillage(Vector3 center)
@@ -77,9 +154,31 @@ internal sealed class ArenaBuilder(Terrain terrain, uint seed)
         Box(PropKind.Cottage, center + new Vector3(7, 0, -4), 4, 3, 4, -0.15f);
         Box(PropKind.Cottage, center + new Vector3(5, 0, 8), 3, 3, 4, 0.5f);
 
+        Round(PropKind.Well, center + new Vector3(1, 0, 4.2f), 1, 1);
+        Box(PropKind.Cart, center + new Vector3(-3.6f, 0, -7.6f), 1.15f, 0.65f, 1, -0.4f);
+        Round(PropKind.Barrel, center + new Vector3(1.9f, 0, -8.3f), 0.42f, 1.1f);
+        Round(PropKind.Barrel, center + new Vector3(-2.2f, 0, 8.8f), 0.42f, 1.1f);
+        Box(PropKind.Sacks, center + new Vector3(-1.1f, 0, 9.5f), 0.5f, 0.42f, 0.55f, 0.9f);
+
+        for (int index = 0; index < 3; index++)
+        {
+            Box(PropKind.Fence, center + new Vector3(-4.5f + (3 * index), 0, -10.6f), 1.48f, 0.12f, 1.05f, 0.04f * (index - 1));
+        }
+
+        for (int index = 0; index < 2; index++)
+        {
+            Box(PropKind.Fence, center + new Vector3(-10.6f, 0, -7 + (3 * index)), 1.48f, 0.12f, 1.05f, MathF.PI / 2);
+        }
+
         for (int index = 0; index < 5; index++)
         {
-            Box(PropKind.Crate, center + new Vector3(Range(-3, 3), 0, Range(-7, 7)), 0.55f, 0.55f, 1.1f, Range(0, 1.5f));
+            Vector3 spot = center + new Vector3(Range(-3, 3), 0, Range(-7, 7));
+            float yaw = Range(0, 1.5f);
+
+            if (IsFree(spot, 1.2f))
+            {
+                Box(PropKind.Crate, spot, 0.55f, 0.55f, 1.1f, yaw);
+            }
         }
     }
 
@@ -103,6 +202,16 @@ internal sealed class ArenaBuilder(Terrain terrain, uint seed)
                 Round(PropKind.Lantern, center + new Vector3(-15.5f - (gate * 5), 0, 3.6f * side), 0.35f, 1.5f);
             }
         }
+
+        props.Add(new Prop { Kind = PropKind.OfferingBox, Position = At(center + new Vector3(-5.9f, 0, 0), ground + 1.3f), HalfWidth = 0.61f, HalfDepth = 0.31f, Height = 0.61f, Yaw = -MathF.PI / 2 });
+        Box(PropKind.WaterBasin, center + new Vector3(-10.8f, 0, 5.6f), 0.47f, 0.5f, 1, MathF.PI);
+        Round(PropKind.IncenseBurner, center + new Vector3(-10.8f, 0, -5.4f), 0.48f, 1.1f);
+
+        foreach (float side in (float[])[-1, 1])
+        {
+            Fix(DecorKind.Nobori, center + new Vector3(-15.5f, 0, 5.7f * side), side * MathF.PI / 2);
+            Fix(DecorKind.Nobori, center + new Vector3(-25.5f, 0, 5.7f * side), side * MathF.PI / 2);
+        }
     }
 
     private void BuildGarden(Vector3 center)
@@ -114,6 +223,27 @@ internal sealed class ArenaBuilder(Terrain terrain, uint seed)
         Round(PropKind.CherryTree, center + new Vector3(-4, 0, 5), 0.45f, 5.5f);
         Round(PropKind.Lantern, center + new Vector3(6, 0, -5), 0.35f, 1.5f);
         Round(PropKind.Lantern, center + new Vector3(-5, 0, -5), 0.35f, 1.5f);
+        Box(PropKind.BambooFence, center + new Vector3(-9, 0, 2.3f), 1.49f, 0.08f, 1.05f, MathF.PI / 2);
+        Box(PropKind.BambooFence, center + new Vector3(-9, 0, 5.3f), 1.49f, 0.08f, 1.05f, MathF.PI / 2);
+
+        for (int index = 0; index < 3; index++)
+        {
+            Box(PropKind.BambooFence, center + new Vector3(-7.4f + (3 * index), 0, 6.9f), 1.49f, 0.08f, 1.05f, 0);
+        }
+
+        Fix(DecorKind.SteppingStones, center + new Vector3(4.2f, 0, 6.1f), 0.25f);
+        Fix(DecorKind.SteppingStones, center + new Vector3(5.2f, 0, 8.8f), 0.5f);
+    }
+
+    // What stands alone along the ways through the woods.
+    private void BuildWayside()
+    {
+        Box(PropKind.Hokora, new Vector3(3.4f, 0, -33), 0.5f, 0.47f, 1.65f, -MathF.PI / 2);
+
+        for (int index = 0; index < 3; index++)
+        {
+            Round(PropKind.Jizo, new Vector3(-2.4f, 0, 28 + (1.1f * index)), 0.26f, 0.84f, MathF.PI / 2);
+        }
     }
 
     private void PlaceSpawns()
@@ -166,7 +296,7 @@ internal sealed class ArenaBuilder(Terrain terrain, uint seed)
         {
             Vector3 spot = Heading.Forward(Range(0, MathF.Tau)) * (MathF.Sqrt(Range(0, 1)) * (Arena.Radius - 2));
 
-            if (spot.X * side < 0 || spot.Length() < 19 || !IsFree(spot, 2.2f) || spawns.Any(spawn => Heading.Flat(spawn - spot).Length() < 3) || pickups.Any(pickup => Heading.Flat(pickup.Position - spot).Length() < 3))
+            if (spot.X * side < 0 || spot.Length() < 19 || !IsFree(spot, 2.2f) || Lanes.Any(lane => lane.Distance(Flat(spot)) < (lane.Width / 2) + 2.6f) || Yards.Any(yard => yard.Distance(Flat(spot)) < 1.5f) || spawns.Any(spawn => Heading.Flat(spawn - spot).Length() < 3) || pickups.Any(pickup => Heading.Flat(pickup.Position - spot).Length() < 3))
             {
                 continue;
             }
@@ -180,8 +310,12 @@ internal sealed class ArenaBuilder(Terrain terrain, uint seed)
     private bool IsFree(Vector3 spot, float margin)
         => !props.Any(prop => prop.Covers(new Vector3(spot.X, prop.Position.Y, spot.Z), margin));
 
-    private void Round(PropKind kind, Vector3 spot, float radius, float height)
-        => props.Add(new Prop { Kind = kind, Position = At(spot, terrain.Height(spot.X, spot.Z) - 0.2f), HalfWidth = radius, Height = height + 0.2f });
+    private void Round(PropKind kind, Vector3 spot, float radius, float height, float yaw = 0)
+        => props.Add(new Prop { Kind = kind, Position = At(spot, terrain.Height(spot.X, spot.Z) - 0.2f), HalfWidth = radius, Height = height + 0.2f, Yaw = yaw });
+
+    // The height of the spot counts from the ground there.
+    private void Fix(DecorKind kind, Vector3 spot, float yaw)
+        => decor.Add(new Decor(kind, At(spot, terrain.Height(spot.X, spot.Z) + spot.Y), yaw));
 
     private void Box(PropKind kind, Vector3 spot, float halfWidth, float halfDepth, float height, float yaw)
     {

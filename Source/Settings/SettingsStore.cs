@@ -14,12 +14,12 @@ internal interface ISettingsStore
 /// <inheritdoc cref="ISettingsStore" />
 internal sealed class SettingsStore : ISettingsStore
 {
-    private readonly string path = "user://settings.json";
-    private readonly JsonSerializerOptions options = new() { WriteIndented = true };
-
     /// <summary>Reads the settings, falling back to the defaults when there are none or they cannot be read.</summary>
     public SettingsStore()
         => Current = Load();
+
+    private readonly string path = "user://settings.json";
+    private readonly JsonSerializerOptions options = new() { WriteIndented = true };
 
     /// <inheritdoc />
     public GameSettingsData Current { get; private set; }

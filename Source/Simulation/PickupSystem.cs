@@ -3,12 +3,6 @@ namespace Markwardt.CombatSim;
 /// <summary>Keeps the orbs on the map.</summary>
 internal sealed class PickupSystem
 {
-    private readonly World world;
-    private readonly SortedDictionary<int, PickupState> orbs = [];
-    private readonly Dictionary<int, int> fading = [];
-    private readonly int returnTicks = SimTime.Ticks(20);
-    private readonly int essenceTicks = SimTime.Ticks(12);
-
     /// <summary>Places an orb at every spot of the map.</summary>
     /// <param name="world">The world they lie in.</param>
     public PickupSystem(World world)
@@ -20,6 +14,12 @@ internal sealed class PickupSystem
             orbs.Add(world.NextId(), new PickupState { Kind = spot.Kind, Position = spot.Position });
         }
     }
+
+    private readonly World world;
+    private readonly SortedDictionary<int, PickupState> orbs = [];
+    private readonly Dictionary<int, int> fading = [];
+    private readonly int returnTicks = SimTime.Ticks(20);
+    private readonly int essenceTicks = SimTime.Ticks(12);
 
     /// <summary>The orbs by id.</summary>
     public IEnumerable<KeyValuePair<int, PickupState>> States => orbs;
